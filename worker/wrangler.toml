@@ -1,0 +1,27 @@
+# ChannelScope Worker (Day 2-4) — local development config (Day 5 uses the same D1 DB).
+# Deploy later with your own Cloudflare account: create a D1 database,
+# replace database_id below, then apply schema.sql remotely.
+name = "channelscope"
+main = "src/index.ts"
+compatibility_date = "2026-12-08"
+compatibility_flags = ["nodejs_compat"]
+workers_dev = true
+
+[[d1_databases]]
+binding = "DB"
+database_name = "channelscope-db"
+# Placeholder for local wrangler dev / d1 execute --local.
+# Replace with the real UUID returned by: wrangler d1 create channelscope-db
+database_id = "00000000-0000-0000-0000-000000000000"
+
+[vars]
+# Optional. When empty, Media Kit links use the incoming request origin
+# (http://localhost:8787 locally, https://<worker>.<subdomain>.workers.dev after deploy).
+PUBLIC_BASE_URL = ""
+# Optional: interval (hours) before the bot refreshes a channel from t.me instead of D1.
+SNAPSHOT_MAX_AGE_HOURS = "24"
+
+# Day 4: deposit monitor runs every 15 minutes via the scheduled handler.
+# Local manual trigger with `wrangler dev --test-scheduled` (see README).
+[triggers]
+crons = ["*/15 * * * *"]

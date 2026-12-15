@@ -1,0 +1,40 @@
+{
+  "name": "channelscope",
+  "version": "0.4.0",
+  "private": true,
+  "type": "module",
+  "description": "ChannelScope — Arabic/MENA crypto Telegram channel analytics, free Media Kit, and USDT BEP20 payments.",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "gate:data": "node scraper/health.ts",
+    "gate:payments": "node --env-file-if-exists=.env payments/gate.ts",
+    "db:migrate:local": "node scripts/wrangler.ts d1 execute channelscope-db --local --file=schema.sql -c worker/wrangler.toml",
+    "data:collect": "node scraper/persist.ts",
+    "data:collect:remote": "node scraper/persist.ts --remote",
+    "site:build": "node --env-file-if-exists=.env site/build.ts",
+    "site:preview": "node site/preview.ts",
+    "leaderboard:dry-run": "node --env-file-if-exists=.env site/leaderboard.ts --dry-run",
+    "leaderboard:publish": "node --env-file-if-exists=.env site/leaderboard.ts",
+    "worker:dev": "node scripts/wrangler.ts dev -c worker/wrangler.toml --port 8787 --test-scheduled",
+    "worker:dry-run": "node scripts/wrangler.ts deploy --dry-run --outdir dist -c worker/wrangler.toml",
+    "dev:telegram-mock": "node scripts/mock-telegram.ts",
+    "dev:bsc-mock": "node scripts/mock-bsc.ts",
+    "test": "node --test scraper/parse.test.ts payments/gate.test.ts tests/schema.test.ts tests/worker.test.ts tests/monitor.test.ts tests/site.test.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "cheerio": "^1.2.0",
+    "ethers": "^6.17.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "^7.0.2",
+    "wrangler": "^4.173.1"
+  },
+  "overrides": {
+    "ws": "^8.23.2",
+    "css-what": "^8.1.0"
+  }
+}

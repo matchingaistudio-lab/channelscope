@@ -1,0 +1,577 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { processTelegramUpdate, type BotDeps } from "../worker/src/bot.ts";
+import type { Env } from "../worker/src/env.ts";
+import { handleRequest } from "../worker/src/index.ts";
+import { saveChannelSnapshot } from "../worker/src/repository.ts";
+import {
+  createTelegramSender,
+  type AnswerCallbackQueryPayload,
+  type SendMessagePayload,
+  type TelegramSender,
+  type TelegramUpdate,
+} from "../worker/src/telegram.ts";
+import { createTestDatabase, readTestXpub, type SqliteD1Database } from "./helpers/sqlite-d1.ts";
+
+const FIXED_NOW = new Date("2026-12-15T14:00:00.000Z");
+const BASE_URL = "https://kit.example.test";
+const TEST_SECRET = "test-webhook-secret";
+
+class FakeTelegram implements TelegramSender {
+  messages: SendMessagePayload[] = [];
+  answers: AnswerCallbackQueryPayload[] = [];
+
+  async sendMessage(payload: SendMessagePayload): Promise<void> {
+    this.messages.push(payload);
+  }
+
+  async answerCallbackQuery(payload: AnswerCallbackQueryPayload): Promise<void> {
+    this.answers.push(payload);
+  }
+}
+
+function createEnv(db: SqliteD1Database, overrides: Partial<Env> = {}): Env {
+  return {
+    DB: db,
+    BEP20_XPUB: readTestXpub(),
+    TELEGRAM_BOT_TOKEN: "TEST_TOKEN",
+    TELEGRAM_WEBHOOK_SECRET: TEST_SECRET,
+    PUBLIC_BASE_URL: BASE_URL,
+    SNAPSHOT_MAX_AGE_HOURS: "24",
+    ...overrides,
+  };
+}
+
+function createDeps(
+  db: SqliteD1Database,
+  telegram: FakeTelegram,
+  fetchImpl: typeof fetch,
+  envOverrides: Partial<Env> = {},
+): BotDeps {
+  return {
+    db,
+    env: createEnv(db, envOverrides),
+    telegram,
+    fetchImpl,
+    now: () => FIXED_NOW,
+    baseUrl: BASE_URL,
+  };
+}
+
+function messageUpdate(
+  userId: number,
+  text: string,
+  updateId = 1,
+  chatId = userId,
+): TelegramUpdate {
+  return {
+    update_id: updateId,
+    message: {
+      message_id: updateId,
+      from: { id: userId, is_bot: false, first_name: "Tester", username: `tester${userId}`, language_code: "ar" },
+      chat: { id: chatId, type: "private" },
+      text,
+    },
+  };
+}
+
+function callbackUpdate(userId: number, data = "pro:upgrade", updateId = 10): TelegramUpdate {
+  return {
+    update_id: updateId,
+    callback_query: {
+      id: `callback-${updateId}`,
+      from: { id: userId, is_bot: false, first_name: "Tester", username: `tester${userId}` },
+      data,
+      message: {
+        message_id: updateId,
+        chat: { id: userId, type: "private" },
+      },
+    },
+  };
+}
+
+function channelInfo(title = "قناة الاختبار", subscribers = "12.4K"): string {
+  return `
+    <div class="tgme_channel_info">
+      <div class="tgme_channel_info_header">
+        <div class="tgme_channel_info_header_title"><span dir="auto">${title}</span></div>
+      </div>
+      <div class="tgme_channel_info_counters">
+        <div class="tgme_channel_info_counter">
+          <span class="counter_value">${subscribers}</span>
+          <span class="counter_type">subscribers</span>
+        </div>
+      </div>
+    </div>`;
+}
+
+function messageHtml(options: { post: string; views?: string | null; text?: string; datetime?: string }): string {
+  const views =
+    options.views === undefined
+      ? `<span class="tgme_widget_message_views">1.2K</span>`
+      : options.views === null
+        ? ""
+        : `<span class="tgme_widget_message_views">${options.views}</span>`;
+  const text = options.text ?? "ارتفاع البيتكوين اليوم";
+  const datetime = options.datetime ?? "2026-12-15T10:00:00+00:00";
+  return `
+    <div class="tgme_widget_message_wrap">
+      <div class="tgme_widget_message" data-post="${options.post}">
+        <div class="tgme_widget_message_text">${text}</div>
+        <div class="tgme_widget_message_footer">
+          ${views}
+          <a class="tgme_widget_message_date"><time datetime="${datetime}">10:00</time></a>
+        </div>
+      </div>
+    </div>`;
+}
+
+function channelPage(options: { title?: string; subscribers?: string; messages?: string } = {}): string {
+  const messages =
+    options.messages ??
+    [
+      messageHtml({ post: "testchan/101", views: "1.2K", text: "ارتفاع البيتكوين اليوم" }),
+      messageHtml({ post: "testchan/102", views: "884", text: "Bitcoin volume update" }),
+    ].join("");
+  return `<!doctype html><html><body><main>
+    ${channelInfo(options.title, options.subscribers)}
+    <section class="tgme_channel_history">${messages}</section>
+  </main></body></html>`;
+}
+
+function htmlResponse(html: string, status = 200): Response {
+  return new Response(html, { status, headers: { "content-type": "text/html; charset=utf-8" } });
+}
+
+function jsonResponse(data: unknown, status = 200): Response {
+  return new Response(JSON.stringify(data), { status, headers: { "content-type": "application/json" } });
+}
+
+test("POST /start returns the Arabic welcome and records the user", async () => {
+  const db = createTestDatabase();
+  try {
+    const telegram = new FakeTelegram();
+    let fetchCalls = 0;
+    const fetchImpl = (async () => {
+      fetchCalls += 1;
+      throw new Error("fetch must not be called for /start");
+    }) as typeof fetch;
+
+    await processTelegramUpdate(messageUpdate(900001, "/start"), createDeps(db, telegram, fetchImpl));
+
+    assert.equal(fetchCalls, 0);
+    assert.equal(telegram.messages.length, 1);
+    const payload = telegram.messages[0];
+    assert.equal(payload.chat_id, 900001);
+    assert.equal(payload.parse_mode, "HTML");
+    assert.match(payload.text, /ChannelScope/);
+    assert.match(payload.text, /@channel/);
+    assert.match(payload.text, /Media Kit/);
+
+    const user = await db
+      .prepare("SELECT telegram_user_id, username FROM users WHERE telegram_user_id = ?")
+      .bind(900001)
+      .first<{ telegram_user_id: number; username: string }>();
+    assert.equal(user?.telegram_user_id, 900001);
+    assert.equal(user?.username, "tester900001");
+  } finally {
+    db.close();
+  }
+});
+
+test("sending a channel handle fetches t.me once, stores snapshot/posts in D1, and shows card + Media Kit + Pro button", async () => {
+  const db = createTestDatabase();
+  try {
+    const telegram = new FakeTelegram();
+    const fetchedUrls: string[] = [];
+    const fetchImpl = (async (input: string | URL | Request) => {
+      const url = String(input);
+      fetchedUrls.push(url);
+      if (url === "https://t.me/s/testchan") return htmlResponse(channelPage());
+      return new Response("not found", { status: 404 });
+    }) as typeof fetch;
+
+    await processTelegramUpdate(messageUpdate(900002, "@TestChan"), createDeps(db, telegram, fetchImpl));
+
+    assert.deepEqual(fetchedUrls, ["https://t.me/s/testchan"]);
+    assert.equal(telegram.messages.length, 1);
+
+    const card = telegram.messages[0];
+    assert.equal(card.chat_id, 900002);
+    assert.equal(card.parse_mode, "HTML");
+    assert.match(card.text, /قناة الاختبار/);
+    assert.match(card.text, /@testchan/);
+    assert.match(card.text, /12\.4K \(12,400\)/);
+    assert.match(card.text, /متوسط المشاهدات: 1,042/);
+    assert.match(card.text, /المنشورات المحللة: 2/);
+    assert.match(card.text, /https:\/\/kit\.example\.test\/kit\/testchan/);
+    assert.match(card.text, /Media Kit/);
+    assert.match(card.text, /بعلامة مائية/);
+
+    const keyboard = card.reply_markup?.inline_keyboard;
+    assert.deepEqual(keyboard, [
+      [{ text: "ترقية إلى Pro (10 USDT)", callback_data: "pro:upgrade" }],
+    ]);
+
+    const channel = await db
+      .prepare("SELECT id, username, title FROM channels WHERE username = 'testchan'")
+      .first<{ id: number; username: string; title: string }>();
+    assert.equal(channel?.title, "قناة الاختبار");
+
+    const snapshot = await db
+      .prepare(
+        "SELECT title, subscribers, subscribers_raw, posts_count, views_covered, source FROM snapshots WHERE channel_id = ?",
+      )
+      .bind(channel?.id)
+      .first<{
+        title: string;
+        subscribers: number;
+        subscribers_raw: string;
+        posts_count: number;
+        views_covered: number;
+        source: string;
+      }>();
+    assert.deepEqual(snapshot, {
+      title: "قناة الاختبار",
+      subscribers: 12400,
+      subscribers_raw: "12.4K",
+      posts_count: 2,
+      views_covered: 2,
+      source: "t.me/s",
+    });
+
+    const posts = await db
+      .prepare("SELECT post_id, views, has_arabic FROM posts ORDER BY post_id")
+      .all<{ post_id: string; views: number; has_arabic: number }>();
+    assert.deepEqual(posts.results, [
+      { post_id: "testchan/101", views: 1200, has_arabic: 1 },
+      { post_id: "testchan/102", views: 884, has_arabic: 0 },
+    ]);
+
+    // A second user asking for the same channel within the freshness window reads D1, no new fetch.
+    await processTelegramUpdate(messageUpdate(900003, "testchan", 2), createDeps(db, telegram, fetchImpl));
+    assert.deepEqual(fetchedUrls, ["https://t.me/s/testchan"]);
+    assert.equal(telegram.messages.length, 2);
+    assert.match(telegram.messages[1].text, /قناة الاختبار/);
+    assert.match(telegram.messages[1].text, /https:\/\/kit\.example\.test\/kit\/testchan/);
+
+    const counts = await db
+      .prepare("SELECT (SELECT COUNT(*) FROM channels) AS channels, (SELECT COUNT(*) FROM snapshots) AS snapshots")
+      .first<{ channels: number; snapshots: number }>();
+    assert.deepEqual(counts, { channels: 1, snapshots: 1 });
+  } finally {
+    db.close();
+  }
+});
+
+test("Pro callback derives and stores a permanent unique BEP20 address per user with the exact warning", async () => {
+  const db = createTestDatabase();
+  try {
+    const telegram = new FakeTelegram();
+    const fetchImpl = (async () => {
+      throw new Error("no network expected");
+    }) as typeof fetch;
+
+    await processTelegramUpdate(callbackUpdate(5001, "pro:upgrade", 20), createDeps(db, telegram, fetchImpl));
+
+    assert.equal(telegram.answers.length, 1);
+    assert.equal(telegram.messages.length, 1);
+    const firstMessage = telegram.messages[0];
+    const firstAddress = "0x4706cC43154d3E8316EB910d010113ea45FE03A1";
+    assert.match(firstMessage.text, new RegExp(firstAddress));
+    assert.ok(firstMessage.text.includes("BEP20 فقط — أرسل 11 USDT لتغطية رسوم السحب"));
+    assert.match(firstMessage.text, /10 USDT/);
+    assert.match(firstMessage.text, /11 USDT/);
+    assert.match(firstMessage.text, /m\/44'\/60'\/0'\/0\/0/);
+
+    const row1 = await db
+      .prepare(
+        `SELECT u.telegram_user_id, d.chain_id, d.address, d.derivation_index, d.derivation_path
+         FROM deposit_addresses d JOIN users u ON u.id = d.user_id WHERE u.telegram_user_id = ?`,
+      )
+      .bind(5001)
+      .first<{
+        telegram_user_id: number;
+        chain_id: number;
+        address: string;
+        derivation_index: number;
+        derivation_path: string;
+      }>();
+    assert.deepEqual(row1, {
+      telegram_user_id: 5001,
+      chain_id: 56,
+      address: firstAddress,
+      derivation_index: 0,
+      derivation_path: "m/44'/60'/0'/0/0",
+    });
+
+    // Clicking again returns the same permanent address and never allocates a second row.
+    await processTelegramUpdate(callbackUpdate(5001, "pro:upgrade", 21), createDeps(db, telegram, fetchImpl));
+    assert.equal(telegram.messages.length, 2);
+    assert.equal(telegram.messages[1].text, firstMessage.text);
+    assert.equal(telegram.answers[1].text, "عنوان الإيداع الدائم جاهز");
+
+    // A different user gets the next unique index/address.
+    await processTelegramUpdate(callbackUpdate(5002, "pro:upgrade", 22), createDeps(db, telegram, fetchImpl));
+    const secondAddress = "0x2e73989BfEF41d266F218D0032a10b8bA7d3a42B";
+    assert.match(telegram.messages[2].text, new RegExp(secondAddress));
+    assert.notEqual(telegram.messages[2].text, firstMessage.text);
+
+    const rows = await db
+      .prepare(
+        `SELECT u.telegram_user_id, d.address, d.derivation_index, d.derivation_path
+         FROM deposit_addresses d JOIN users u ON u.id = d.user_id ORDER BY d.derivation_index`,
+      )
+      .all<{ telegram_user_id: number; address: string; derivation_index: number; derivation_path: string }>();
+    assert.deepEqual(rows.results, [
+      {
+        telegram_user_id: 5001,
+        address: firstAddress,
+        derivation_index: 0,
+        derivation_path: "m/44'/60'/0'/0/0",
+      },
+      {
+        telegram_user_id: 5002,
+        address: secondAddress,
+        derivation_index: 1,
+        derivation_path: "m/44'/60'/0'/0/1",
+      },
+    ]);
+  } finally {
+    db.close();
+  }
+});
+
+test("Pro callback refuses xprv/private-key material before creating any deposit address", async () => {
+  const db = createTestDatabase();
+  try {
+    const telegram = new FakeTelegram();
+    const fetchImpl = (async () => {
+      throw new Error("no network expected");
+    }) as typeof fetch;
+    const deps = createDeps(db, telegram, fetchImpl, { BEP20_XPUB: "xprvFAKE_PRIVATE_KEY_MATERIAL" });
+
+    await processTelegramUpdate(callbackUpdate(6001, "pro:upgrade", 30), deps);
+
+    assert.equal(telegram.messages.length, 1);
+    assert.match(telegram.messages[0].text, /تعذر تجهيز عنوان الإيداع/);
+    assert.equal(telegram.answers[0].show_alert, true);
+
+    const count = await db
+      .prepare("SELECT COUNT(*) AS count FROM deposit_addresses")
+      .first<{ count: number }>();
+    assert.equal(Number(count?.count), 0);
+  } finally {
+    db.close();
+  }
+});
+
+test("Fail-Closed: shape_changed live page shows no metrics and saves nothing", async () => {
+  const db = createTestDatabase();
+  try {
+    const telegram = new FakeTelegram();
+    const fetchImpl = (async () =>
+      htmlResponse("<html><body><article data-new-post='changed/1'>new markup</article></body></html>")) as typeof fetch;
+
+    await processTelegramUpdate(messageUpdate(7001, "@changedchan"), createDeps(db, telegram, fetchImpl));
+
+    assert.equal(telegram.messages.length, 1);
+    assert.match(telegram.messages[0].text, /Fail-Closed/);
+    assert.doesNotMatch(telegram.messages[0].text, /المشتركون:/);
+    assert.equal(telegram.messages[0].reply_markup, undefined);
+
+    const counts = await db
+      .prepare("SELECT (SELECT COUNT(*) FROM channels) AS channels, (SELECT COUNT(*) FROM snapshots) AS snapshots")
+      .first<{ channels: number; snapshots: number }>();
+    assert.deepEqual(counts, { channels: 0, snapshots: 0 });
+  } finally {
+    db.close();
+  }
+});
+
+test("non-public channel returns a clear Arabic message and invalid input is rejected without fetching", async () => {
+  const db = createTestDatabase();
+  try {
+    const telegram = new FakeTelegram();
+    const fetchedUrls: string[] = [];
+    const fetchImpl = (async (input: string | URL | Request) => {
+      const url = String(input);
+      fetchedUrls.push(url);
+      return htmlResponse(
+        `<html><body><div class="tgme_page"><div class="tgme_page_title">Private</div></div></body></html>`,
+      );
+    }) as typeof fetch;
+
+    await processTelegramUpdate(messageUpdate(8001, "@privatechan"), createDeps(db, telegram, fetchImpl));
+    assert.deepEqual(fetchedUrls, ["https://t.me/s/privatechan"]);
+    assert.match(telegram.messages[0].text, /لم أجد قناة عامة/);
+
+    await processTelegramUpdate(messageUpdate(8001, "hello world!!", 2), createDeps(db, telegram, fetchImpl));
+    assert.match(telegram.messages[1].text, /لم أتعرف على معرف قناة صالح/);
+
+    await processTelegramUpdate(messageUpdate(8001, "/help", 3), createDeps(db, telegram, fetchImpl));
+    assert.match(telegram.messages[2].text, /\/start/);
+
+    assert.deepEqual(fetchedUrls, ["https://t.me/s/privatechan"]);
+  } finally {
+    db.close();
+  }
+});
+
+test("webhook secret header protects POST /telegram/webhook and /kit renders watermarked HTML with opt-out guard", async () => {
+  const db = createTestDatabase();
+  try {
+    const telegram = new FakeTelegram();
+    const env = createEnv(db, { PUBLIC_BASE_URL: "http://localhost:8787" });
+    const fetchImpl = (async () => {
+      throw new Error("no network expected");
+    }) as typeof fetch;
+    const overrides = { telegram, fetchImpl, now: () => FIXED_NOW };
+
+    // Missing and wrong secret -> 401, Telegram never called.
+    const noSecret = await handleRequest(
+      new Request("http://localhost:8787/telegram/webhook", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(messageUpdate(1, "/start")),
+      }),
+      env,
+      overrides,
+    );
+    assert.equal(noSecret.status, 401);
+
+    const wrongSecret = await handleRequest(
+      new Request("http://localhost:8787/telegram/webhook", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "X-Telegram-Bot-Api-Secret-Token": "wrong",
+        },
+        body: JSON.stringify(messageUpdate(1, "/start")),
+      }),
+      env,
+      overrides,
+    );
+    assert.equal(wrongSecret.status, 401);
+    assert.equal(telegram.messages.length, 0);
+
+    // Correct secret -> processed.
+    const ok = await handleRequest(
+      new Request("http://localhost:8787/telegram/webhook", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "X-Telegram-Bot-Api-Secret-Token": TEST_SECRET,
+        },
+        body: JSON.stringify(messageUpdate(1, "/start")),
+      }),
+      env,
+      overrides,
+    );
+    assert.equal(ok.status, 200);
+    assert.deepEqual(await ok.json(), { ok: true });
+    assert.equal(telegram.messages.length, 1);
+
+    // Seed a snapshot for the Media Kit page (with HTML-sensitive title to verify escaping).
+    const title = `قناة <تجربة> & أخبار "الكريبتو"`;
+    await saveChannelSnapshot(db, {
+      username: "kitchan",
+      title,
+      subscribers: 12400,
+      subscribersRaw: "12.4K",
+      posts: [
+        {
+          postId: "kitchan/101",
+          datetime: "2026-12-15T10:00:00+00:00",
+          views: 1200,
+          viewsRaw: "1.2K",
+          textLength: 20,
+          hasText: true,
+          hasArabic: true,
+        },
+        {
+          postId: "kitchan/102",
+          datetime: "2026-12-14T09:00:00+00:00",
+          views: 884,
+          viewsRaw: "884",
+          textLength: 21,
+          hasText: true,
+          hasArabic: false,
+        },
+      ],
+      capturedAt: "2026-12-15T13:00:00.000Z",
+      runId: "run-kit-1",
+      source: "t.me/s",
+      gateVerdict: "PASS",
+    });
+
+    const kit = await handleRequest(new Request("http://localhost:8787/kit/KitChan"), env, overrides);
+    assert.equal(kit.status, 200);
+    assert.equal(kit.headers.get("content-type"), "text/html; charset=utf-8");
+    assert.equal(kit.headers.get("x-channelscope-watermark"), "free");
+    const html = await kit.text();
+    assert.match(html, /نسخة مجانية/);
+    assert.match(html, /علامة مائية/);
+    assert.match(html, /watermark-layer/);
+    assert.match(html, /قناة &lt;تجربة&gt; &amp; أخبار &quot;الكريبتو&quot;/);
+    assert.ok(!html.includes("<تجربة>"));
+    assert.match(html, /12\.4K \(12,400\)/);
+    assert.match(html, /1,042/);
+    assert.match(html, /2026-12-15/);
+    assert.match(html, /📊|Media Kit/);
+
+    // Automated opt-out guard: opted-out channel is no longer rendered publicly.
+    await db
+      .prepare("UPDATE channels SET opted_out_at = ? WHERE username = 'kitchan'")
+      .bind(FIXED_NOW.toISOString())
+      .run();
+    const optedOut = await handleRequest(new Request("http://localhost:8787/kit/kitchan"), env, overrides);
+    assert.equal(optedOut.status, 410);
+    const optedOutHtml = await optedOut.text();
+    assert.match(optedOutHtml, /أوقفت هذه القناة/);
+    assert.ok(!optedOutHtml.includes("12,400"));
+
+    const missing = await handleRequest(new Request("http://localhost:8787/kit/nochan"), env, overrides);
+    assert.equal(missing.status, 404);
+
+    const health = await handleRequest(new Request("http://localhost:8787/health"), env, overrides);
+    assert.equal(health.status, 200);
+    assert.deepEqual(await health.json(), { ok: true, service: "channelscope", database: "ok" });
+  } finally {
+    db.close();
+  }
+});
+
+test("Telegram client posts JSON to the Bot API and never leaks the token in errors", async () => {
+  const calls: Array<{ url: string; body: Record<string, unknown> }> = [];
+  const fakeFetch = (async (input: string | URL | Request, init?: RequestInit) => {
+    calls.push({ url: String(input), body: JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown> });
+    return jsonResponse({ ok: true, result: { message_id: 1 } });
+  }) as typeof fetch;
+
+  const sender = createTelegramSender({
+    token: "SECRET_BOT_TOKEN_123",
+    apiBase: "http://127.0.0.1:8788",
+    fetchImpl: fakeFetch,
+  });
+  await sender.sendMessage({ chat_id: 42, text: "مرحبا", parse_mode: "HTML" });
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].url, "http://127.0.0.1:8788/botSECRET_BOT_TOKEN_123/sendMessage");
+  assert.deepEqual(calls[0].body, { chat_id: 42, text: "مرحبا", parse_mode: "HTML" });
+
+  const failingSender = createTelegramSender({
+    token: "SECRET_BOT_TOKEN_123",
+    apiBase: "http://127.0.0.1:8788",
+    fetchImpl: (async () =>
+      jsonResponse({ ok: false, description: "Bad Request: chat not found" }, 400)) as typeof fetch,
+  });
+  await assert.rejects(
+    failingSender.sendMessage({ chat_id: 42, text: "x" }),
+    (error: unknown) => {
+      assert.ok(error instanceof Error);
+      assert.match(error.message, /Telegram sendMessage failed/);
+      assert.ok(!error.message.includes("SECRET_BOT_TOKEN_123"));
+      return true;
+    },
+  );
+});

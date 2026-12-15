@@ -1,0 +1,26 @@
+# ChannelScope Worker — local development variables (copy to worker/.dev.vars)
+# worker/.dev.vars is gitignored. NEVER put a seed phrase or private key here.
+
+# Telegram bot token from @BotFather (or any dummy value when using the local mock API).
+TELEGRAM_BOT_TOKEN=TEST_TOKEN_REPLACE_ME
+
+# Must match the secret_token you pass to Telegram setWebhook.
+# For local curl tests, send this value in the X-Telegram-Bot-Api-Secret-Token header.
+TELEGRAM_WEBHOOK_SECRET=local-dev-secret-change-me
+
+# Watch-only TEST xpub (same zero-funds xpub as .env.example; seed was discarded).
+# Replace with your real account/change xpub via `wrangler secret put BEP20_XPUB` before deploying.
+# NEVER send funds to addresses derived from this test xpub.
+BEP20_XPUB=xpub6Bv5jsSu9KiQYy5QNQtwWbtRvtP6R5Yyj1geLFrRLszV3i4Bex1oXFwCa5RLYVQEkcJnrMbR648DpFjgHJFnvbSB59UhNVTvi9nXgSnLLDM
+
+# Optional: local mock Telegram API for testing `wrangler dev` without a real bot.
+# Start `npm run dev:telegram-mock`, then uncomment this line. Keep it commented for real Telegram.
+# TELEGRAM_API_BASE=http://127.0.0.1:8788
+
+# Day 4 deposit monitor (optional overrides; defaults use free public BSC RPCs, 5000-block lookback).
+# For a full local flow without real funds, run `npm run dev:bsc-mock` and use:
+# BSC_RPC_URLS=http://127.0.0.1:8789
+# DEPOSIT_LOOKBACK_BLOCKS=100
+# For real public RPCs instead:
+# BSC_RPC_URLS=https://bsc-dataseed.binance.org,https://bsc-rpc.publicnode.com
+# DEPOSIT_LOOKBACK_BLOCKS=5000
