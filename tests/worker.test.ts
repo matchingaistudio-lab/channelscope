@@ -167,6 +167,7 @@ test("POST /start returns the Arabic welcome and records the user", async () => 
     assert.match(payload.text, /ChannelScope/);
     assert.match(payload.text, /@channel/);
     assert.match(payload.text, /Media Kit/);
+    assert.match(payload.text, /ChannelScope Ranking/);
 
     const user = await db
       .prepare("SELECT telegram_user_id, username FROM users WHERE telegram_user_id = ?")
@@ -211,6 +212,10 @@ test("sending a channel handle fetches t.me once, stores snapshot/posts in D1, a
     const keyboard = card.reply_markup?.inline_keyboard;
     assert.deepEqual(keyboard, [
       [{ text: "ترقية إلى Pro (10 USDT)", callback_data: "pro:upgrade" }],
+      [
+        { text: "🔗 فتح Media Kit", url: "https://kit.example.test/kit/testchan" },
+        { text: "📊 قناة الترتيب اليومي", url: "https://t.me/ChannelScopeRanking" },
+      ],
     ]);
 
     const channel = await db
@@ -259,6 +264,37 @@ test("sending a channel handle fetches t.me once, stores snapshot/posts in D1, a
       .prepare("SELECT (SELECT COUNT(*) FROM channels) AS channels, (SELECT COUNT(*) FROM snapshots) AS snapshots")
       .first<{ channels: number; snapshots: number }>();
     assert.deepEqual(counts, { channels: 1, snapshots: 1 });
+  } finally {
+    db.close();
+  }
+});
+
+test("Telegram deep link /start ch_<channel> opens the channel card directly", async () => {
+  const db = createTestDatabase();
+  try {
+    const telegram = new FakeTelegram();
+    const fetchedUrls: string[] = [];
+    const fetchImpl = (async (input: string | URL | Request) => {
+      const url = String(input);
+      fetchedUrls.push(url);
+      if (url === "https://t.me/s/testchan") return htmlResponse(channelPage());
+      return new Response("not found", { status: 404 });
+    }) as typeof fetch;
+
+    await processTelegramUpdate(messageUpdate(900010, "/start ch_TestChan"), createDeps(db, telegram, fetchImpl));
+
+    assert.deepEqual(fetchedUrls, ["https://t.me/s/testchan"]);
+    assert.equal(telegram.messages.length, 1, "deep link must send only the channel card, not the welcome");
+    const card = telegram.messages[0];
+    assert.match(card.text, /قناة الاختبار/);
+    assert.match(card.text, /https:\/\/kit\.example\.test\/kit\/testchan/);
+    assert.equal(card.reply_markup?.inline_keyboard[0][0].callback_data, "pro:upgrade");
+
+    // A malformed payload falls back to the normal welcome without fetching anything.
+    const before = fetchedUrls.length;
+    await processTelegramUpdate(messageUpdate(900011, "/start ch_"), createDeps(db, telegram, fetchImpl));
+    assert.equal(fetchedUrls.length, before);
+    assert.match(telegram.messages[1].text, /ChannelScope/);
   } finally {
     db.close();
   }
@@ -444,7 +480,7 @@ test("webhook secret header protects POST /telegram/webhook and /kit renders wat
   const db = createTestDatabase();
   try {
     const telegram = new FakeTelegram();
-    const env = createEnv(db, { PUBLIC_BASE_URL: "http://localhost:8787" });
+    const env = createEnv(db, { PUBLIC_BASE_URL: "http://localhost:8787", TELEGRAM_BOT_URL: "https://t.me/CustomBot" });
     const fetchImpl = (async () => {
       throw new Error("no network expected");
     }) as typeof fetch;
@@ -541,6 +577,8 @@ test("webhook secret header protects POST /telegram/webhook and /kit renders wat
     assert.match(html, /1,042/);
     assert.match(html, /2026-12-15/);
     assert.match(html, /📊|Media Kit/);
+    assert.match(html, /هل لديك قناة كريبتو/);
+    assert.ok(html.includes('href="https://t.me/CustomBot"'), "free kit must link to the bot growth CTA");
 
     // Automated opt-out guard: opted-out channel is no longer rendered publicly.
     await db

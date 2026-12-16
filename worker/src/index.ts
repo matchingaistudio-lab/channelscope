@@ -239,7 +239,13 @@ async function handleKit(
     pro = false; // Fail-Closed: if entitlement cannot be verified, keep the free watermark.
   }
 
-  const response = html(renderMediaKitPage(data, { watermark: !pro }), 200);
+  const response = html(
+    renderMediaKitPage(data, {
+      watermark: !pro,
+      botUrl: env.TELEGRAM_BOT_URL?.trim() || "https://t.me/ChannelScopeeBot",
+    }),
+    200,
+  );
   response.headers.set("X-ChannelScope-Watermark", pro ? "pro" : "free");
   return response;
 }

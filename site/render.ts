@@ -236,6 +236,9 @@ export function renderChannelPage(channel: SiteChannel, data: SiteData, options:
   const indexNote = channel.indexable
     ? ""
     : `\n        <p class="index-note">🔒 صفحة قيد التجميع: غير مفهرسة في محركات البحث حتى تبلغ ${INDEXABLE_MIN_SNAPSHOTS} لقطات (الحالية: ${formatCount(channel.snapshotCount)}).</p>`;
+  const channelCanonicalUrl = channelUrl(options.baseUrl, channel);
+  const channelBotStartUrl = `${options.botUrl}${options.botUrl.includes("?") ? "&" : "?"}start=ch_${encodeURIComponent(channel.username)}`;
+  const shareUrl = `https://t.me/share/url?url=${encodeURIComponent(channelCanonicalUrl)}&text=${encodeURIComponent(`Media Kit قناة ${channel.title} على ChannelScope`)}`;
   const description = `Media Kit عام لقناة ${channel.title} (@${channel.username}) على تيليجرام: المشتركون، متوسط المشاهدات، النمو والتفاعل — ChannelScope.`;
 
   const body = `    <nav class="breadcrumb" aria-label="مسار التنقل">
@@ -293,6 +296,8 @@ ${renderPostRows(channel)}
       <p>أنشئ Media Kit لقناتك في 30 ثانية عبر بوت ChannelScope وشارك رابطًا واحدًا مع المعلنين.</p>
       <div class="hero-actions">
         <a class="btn btn-gold" href="${escapeHtml(options.botUrl)}" rel="noopener">افتح البوت</a>
+        <a class="btn btn-ghost" href="${escapeHtml(channelBotStartUrl)}" rel="noopener">هذه قناتك؟ ابدأ بـ Media Kit</a>
+        <a class="btn btn-ghost" href="${escapeHtml(shareUrl)}" rel="noopener">شارك الصفحة</a>
         <a class="btn btn-ghost" href="/">تصفح أفضل القنوات</a>
       </div>
       <p class="note">لإزالة العلامة المائية من صفحة Media Kit الخاصة بقناتك عبر اشتراك Pro، استخدم <code>/link @${username}</code> في البوت.</p>
@@ -301,7 +306,7 @@ ${renderPostRows(channel)}
   return renderLayout({
     title: `${channel.title} — Media Kit وتحليلات القناة | ChannelScope`,
     description,
-    canonicalUrl: channelUrl(options.baseUrl, channel),
+    canonicalUrl: channelCanonicalUrl,
     robots,
     updatedAt: data.generatedAt,
     baseUrl: options.baseUrl,

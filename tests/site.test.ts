@@ -170,6 +170,16 @@ test("channel pages are noindex below 7 PASS snapshots and index,follow at 7+", 
     assert.match(alphaHtml, /<meta name="robots" content="index, follow" \/>/);
     assert.doesNotMatch(alphaHtml, /noindex/);
     assert.match(alphaHtml, /<link rel="canonical" href="https:\/\/site\.example\.test\/c\/alpha_crypto\/" \/>/);
+    assert.ok(
+      alphaHtml.includes('href="https://t.me/TestBot?start=ch_alpha_crypto"'),
+      "channel page must deep-link owners into the bot prefilled with the channel",
+    );
+    assert.ok(
+      alphaHtml.includes(
+        'href="https://t.me/share/url?url=https%3A%2F%2Fsite.example.test%2Fc%2Falpha_crypto%2F&amp;text=Media%20Kit',
+      ),
+      "channel page must expose a one-click Telegram share link",
+    );
 
     for (const [label, html] of [
       ["6 snapshots", betaHtml],

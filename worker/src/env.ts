@@ -11,6 +11,8 @@ export interface Env {
   TELEGRAM_WEBHOOK_SECRET?: string;
   /** Optional public base URL for Media Kit links. Falls back to the request origin. */
   PUBLIC_BASE_URL?: string;
+  /** Optional public Telegram bot URL used in Media Kit growth CTAs. */
+  TELEGRAM_BOT_URL?: string;
   /** Origin serving the static site build that the Worker mirrors at its own root. */
   SITE_MIRROR_ORIGIN?: string;
   /** Optional freshness window before the bot re-fetches t.me instead of using D1 (default 24h). */

@@ -41,6 +41,8 @@ function renderPostRows(data: ChannelSnapshotData): string {
 export interface MediaKitRenderOptions {
   /** Default true: free public page with a prominent watermark. False for active Pro-linked channels. */
   watermark?: boolean;
+  /** Public bot URL used in the free-page growth CTA (defaults to the production bot). */
+  botUrl?: string;
 }
 
 /**
@@ -50,6 +52,7 @@ export interface MediaKitRenderOptions {
  */
 export function renderMediaKitPage(data: ChannelSnapshotData, options: MediaKitRenderOptions = {}): string {
   const watermark = options.watermark !== false;
+  const botUrl = escapeHtml((options.botUrl?.trim() || "https://t.me/ChannelScopeeBot").replace(/\/+$/, ""));
   const { channel, snapshot, stats } = data;
   const title = escapeHtml(snapshot.title);
   const username = escapeHtml(channel.username);
@@ -105,6 +108,24 @@ export function renderMediaKitPage(data: ChannelSnapshotData, options: MediaKitR
     font-size: 12.5px;
     margin-top: 6px;
   }
+  .growth-cta {
+    display: inline-block;
+    margin-top: 10px;
+    background: #0b1220;
+    color: #fff !important;
+    text-decoration: none;
+    border-radius: 12px;
+    padding: 11px 18px;
+    font-weight: 800;
+    font-size: 13.5px;
+  }
+  .growth-note {
+    display: block;
+    color: #6a4a00;
+    font-weight: 600;
+    font-size: 12px;
+    margin-top: 6px;
+  }
 `
     : "";
   const watermarkPrintCss = watermark ? "    .watermark-layer { opacity: 0.12; }\n" : "";
@@ -118,7 +139,9 @@ export function renderMediaKitPage(data: ChannelSnapshotData, options: MediaKitR
     ? "تم إنشاء هذه الصفحة تلقائيًا بواسطة ChannelScope — Media Kit مجاني."
     : "تم إنشاء هذه الصفحة تلقائيًا بواسطة ChannelScope — Media Kit Pro.";
   const footerWatermark = watermark
-    ? `\n      <div class="watermark-line">💧 ${WATERMARK_TEXT} — البيانات تقديرية وقابلة للتغير وقد لا تشمل جميع المنشورات.</div>`
+    ? `\n      <div class="watermark-line">💧 ${WATERMARK_TEXT} — البيانات تقديرية وقابلة للتغير وقد لا تشمل جميع المنشورات.</div>
+      <div><a class="growth-cta" href="${botUrl}" rel="noopener">🚀 هل لديك قناة كريبتو؟ أنشئ Media Kit لقناتك في 30 ثانية</a></div>
+      <span class="growth-note">إزالة العلامة المائية متاحة عبر اشتراك Pro في البوت.</span>`
     : "";
 
   return `<!doctype html>

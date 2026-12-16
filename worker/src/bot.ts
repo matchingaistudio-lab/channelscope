@@ -26,6 +26,7 @@ import type {
 export const UPGRADE_CALLBACK_DATA = "pro:upgrade";
 export const UPGRADE_BUTTON_TEXT = "ترقية إلى Pro (10 USDT)";
 export const BEP20_WARNING_TEXT = "BEP20 فقط — أرسل 11 USDT لتغطية رسوم السحب";
+export const RANKING_CHANNEL_URL = "https://t.me/ChannelScopeRanking";
 
 const LIVE_FETCH_TIMEOUT_MS = 15_000;
 const LIVE_FETCH_ATTEMPTS = 2;
@@ -47,6 +48,7 @@ export const START_MESSAGE =
   "• بطاقة أداء سريعة (المشتركون، متوسط المشاهدات، النشاط)\n" +
   "• رابط صفحة Media Kit مجانية بعلامة مائية\n\n" +
   "💎 بعد الاشتراك في Pro استخدم <code>/link @channel</code> لعرض Media Kit بدون علامة مائية.\n\n" +
+  `📊 تابع ترتيب أفضل قنوات الكريبتو العربية: <a href="${RANKING_CHANNEL_URL}">قناة ChannelScope Ranking</a>\n\n` +
   "🔒 أقرأ الصفحات العامة فقط (<code>t.me/s</code>) ولا أحتفظ بمحتوى الرسائل.";
 
 const INVALID_CHANNEL_MESSAGE =
@@ -197,9 +199,15 @@ export function formatDepositMessage(address: string, derivationPath: string): s
   ].join("\n");
 }
 
-function upgradeKeyboard(): NonNullable<SendMessagePayload["reply_markup"]> {
+function upgradeKeyboard(kitUrl: string): NonNullable<SendMessagePayload["reply_markup"]> {
   return {
-    inline_keyboard: [[{ text: UPGRADE_BUTTON_TEXT, callback_data: UPGRADE_CALLBACK_DATA }]],
+    inline_keyboard: [
+      [{ text: UPGRADE_BUTTON_TEXT, callback_data: UPGRADE_CALLBACK_DATA }],
+      [
+        { text: "🔗 فتح Media Kit", url: kitUrl },
+        { text: "📊 قناة الترتيب اليومي", url: RANKING_CHANNEL_URL },
+      ],
+    ],
   };
 }
 
@@ -295,7 +303,7 @@ async function handleChannelRequest(
     chat_id: chatId,
     text: formatChannelCard(data, kitUrl, source, pro),
     parse_mode: "HTML",
-    ...(proAvailable ? { reply_markup: upgradeKeyboard() } : {}),
+    ...(proAvailable ? { reply_markup: upgradeKeyboard(kitUrl) } : {}),
   });
 }
 
@@ -365,7 +373,16 @@ async function handleMessage(message: TelegramMessage, deps: BotDeps, now: Date)
     console.error("D1 user upsert failed:", errorMessage(error));
   }
 
-  if (/^\/start(?:@[A-Za-z0-9_]+)?(?:\s|$)/i.test(text)) {
+  const startMatch = text.match(/^\/start(?:@[A-Za-z0-9_]+)?(?:\s+([A-Za-z0-9_-]{1,64}))?\s*$/i);
+  if (startMatch) {
+    const payload = startMatch[1] ?? "";
+    if (payload.toLowerCase().startsWith("ch_")) {
+      const deepLinkChannel = normalizeChannelUsername(payload.slice(3));
+      if (deepLinkChannel) {
+        await handleChannelRequest(deepLinkChannel, message, deps, now);
+        return;
+      }
+    }
     await deps.telegram.sendMessage({
       chat_id: message.chat.id,
       text: START_MESSAGE,
