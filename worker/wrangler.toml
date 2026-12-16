@@ -10,9 +10,8 @@ workers_dev = true
 [[d1_databases]]
 binding = "DB"
 database_name = "channelscope-db"
-# Placeholder for local wrangler dev / d1 execute --local.
-# Replace with the real UUID returned by: wrangler d1 create channelscope-db
-database_id = "00000000-0000-0000-0000-000000000000"
+# Remote D1 created 2026-12-16: wrangler d1 create channelscope-db
+database_id = "35bdbbfd-d897-4a92-8be4-2d21d5623143"
 
 [vars]
 # Optional. When empty, Media Kit links use the incoming request origin
