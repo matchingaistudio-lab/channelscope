@@ -564,6 +564,39 @@ test("webhook secret header protects POST /telegram/webhook and /kit renders wat
   }
 });
 
+test("static site mirror proxies the pages origin and rewrites links to the Worker origin", async () => {
+  const db = createTestDatabase();
+  try {
+    const env = createEnv(db, { SITE_MIRROR_ORIGIN: "https://site.example.test" });
+    const requests: Array<{ url: string; method: string | undefined }> = [];
+    const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
+      requests.push({ url: String(input), method: init?.method });
+      if (String(input) === "https://site.example.test/") {
+        return new Response(
+          '<!doctype html><html><body><a href="https://site.example.test/c/testchan/">القناة</a></body></html>',
+          { status: 200, headers: { "content-type": "text/html; charset=utf-8" } },
+        );
+      }
+      return new Response("not found", { status: 404 });
+    }) as typeof fetch;
+
+    const response = await handleRequest(
+      new Request("https://mirror.example.workers.dev/"),
+      env,
+      { fetchImpl },
+    );
+
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get("x-channelscope-mirror"), "pages");
+    const body = await response.text();
+    assert.match(body, /https:\/\/mirror\.example\.workers\.dev\/c\/testchan\//);
+    assert.ok(!body.includes("site.example.test"));
+    assert.deepEqual(requests, [{ url: "https://site.example.test/", method: "GET" }]);
+  } finally {
+    db.close();
+  }
+});
+
 test("Telegram client posts JSON to the Bot API and never leaks the token in errors", async () => {
   const calls: Array<{ url: string; body: Record<string, unknown> }> = [];
   const fakeFetch = (async (input: string | URL | Request, init?: RequestInit) => {

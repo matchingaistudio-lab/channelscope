@@ -66,6 +66,75 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+const DEFAULT_SITE_MIRROR_ORIGIN = "https://channelscope.pages.dev";
+
+function isSiteMirrorPath(pathname: string): boolean {
+  return (
+    pathname === "/" ||
+    pathname === "/index.html" ||
+    pathname === "/robots.txt" ||
+    pathname === "/sitemap.xml" ||
+    pathname === "/c" ||
+    pathname === "/c/" ||
+    pathname.startsWith("/c/") ||
+    pathname === "/favicon.ico"
+  );
+}
+
+async function handleSiteMirror(
+  request: Request,
+  env: Env,
+  overrides?: RuntimeOverrides,
+): Promise<Response> {
+  if (request.method !== "GET" && request.method !== "HEAD") {
+    return json({ ok: false, error: "method_not_allowed" }, 405);
+  }
+
+  const requestUrl = new URL(request.url);
+  const upstreamOrigin = (env.SITE_MIRROR_ORIGIN?.trim() || DEFAULT_SITE_MIRROR_ORIGIN).replace(/\/+$/, "");
+  const mirrorOrigin = requestUrl.origin;
+  const target = `${upstreamOrigin}${requestUrl.pathname}${requestUrl.search}`;
+  const fetchImpl = overrides?.fetchImpl ?? fetch;
+
+  let upstream: Response;
+  try {
+    upstream = await fetchImpl(target, {
+      method: "GET",
+      headers: { accept: request.headers.get("accept") ?? "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8" },
+      signal: AbortSignal.timeout(15_000),
+    });
+  } catch (error) {
+    console.error("Site mirror fetch failed:", errorMessage(error));
+    return html(simpleKitPage("الموقع غير متاح مؤقتًا", "تعذّر تحميل الموقع الآن. حاول بعد قليل."), 502);
+  }
+
+  const headers = new Headers(upstream.headers);
+  headers.delete("content-length");
+  headers.delete("content-encoding");
+  headers.delete("content-security-policy");
+  for (const [key, value] of Object.entries(SECURITY_HEADERS)) headers.set(key, value);
+  headers.set("x-channelscope-mirror", "pages");
+
+  const location = headers.get("location");
+  if (location?.startsWith(upstreamOrigin)) {
+    headers.set("location", `${mirrorOrigin}${location.slice(upstreamOrigin.length)}`);
+  }
+
+  const contentType = (headers.get("content-type") ?? "").toLowerCase();
+  const isText =
+    contentType.includes("text/") ||
+    contentType.includes("application/xml") ||
+    contentType.includes("application/xhtml+xml");
+  if (!isText) {
+    const body = await upstream.arrayBuffer();
+    return new Response(body, { status: upstream.status, headers });
+  }
+
+  const raw = await upstream.text();
+  const rewritten = upstreamOrigin === mirrorOrigin ? raw : raw.split(upstreamOrigin).join(mirrorOrigin);
+  return new Response(rewritten, { status: upstream.status, headers });
+}
+
 function resolveBaseUrl(request: Request, env: Env, overrides?: RuntimeOverrides): string {
   const overrideBase = overrides?.baseUrl?.trim();
   if (overrideBase) return overrideBase.replace(/\/+$/, "");
@@ -178,18 +247,6 @@ export async function handleRequest(request: Request, env: Env, overrides?: Runt
   const url = new URL(request.url);
   const pathname = url.pathname;
 
-  if (pathname === "/" && request.method === "GET") {
-    return json({
-      service: "channelscope",
-      status: "ok",
-      endpoints: {
-        health: "GET /health",
-        telegramWebhook: "POST /telegram/webhook",
-        mediaKit: "GET /kit/<channel_username>",
-      },
-    });
-  }
-
   if (pathname === "/health" && request.method === "GET") {
     try {
       const row = await env.DB.prepare("SELECT 1 AS ok").first<{ ok: number }>();
@@ -210,6 +267,10 @@ export async function handleRequest(request: Request, env: Env, overrides?: Runt
   if (kitMatch) {
     if (request.method !== "GET") return json({ ok: false, error: "method_not_allowed" }, 405);
     return handleKit(request, env, kitMatch[1], overrides);
+  }
+
+  if (isSiteMirrorPath(pathname)) {
+    return handleSiteMirror(request, env, overrides);
   }
 
   return json({ ok: false, error: "not_found" }, 404);
