@@ -597,6 +597,38 @@ test("static site mirror proxies the pages origin and rewrites links to the Work
   }
 });
 
+test("static site mirror proxies stylesheet assets so the page is styled", async () => {
+  const db = createTestDatabase();
+  try {
+    const env = createEnv(db, { SITE_MIRROR_ORIGIN: "https://site.example.test" });
+    const requests: string[] = [];
+    const fetchImpl = (async (input: string | URL | Request) => {
+      requests.push(String(input));
+      if (String(input) === "https://site.example.test/assets/style.css") {
+        return new Response("body{background:#0b1220;color:#fff}", {
+          status: 200,
+          headers: { "content-type": "text/css; charset=utf-8" },
+        });
+      }
+      return new Response("not found", { status: 404 });
+    }) as typeof fetch;
+
+    const response = await handleRequest(
+      new Request("https://mirror.example.workers.dev/assets/style.css"),
+      env,
+      { fetchImpl },
+    );
+
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get("x-channelscope-mirror"), "pages");
+    assert.match(response.headers.get("content-type") ?? "", /text\/css/);
+    assert.equal(await response.text(), "body{background:#0b1220;color:#fff}");
+    assert.deepEqual(requests, ["https://site.example.test/assets/style.css"]);
+  } finally {
+    db.close();
+  }
+});
+
 test("Telegram client posts JSON to the Bot API and never leaks the token in errors", async () => {
   const calls: Array<{ url: string; body: Record<string, unknown> }> = [];
   const fakeFetch = (async (input: string | URL | Request, init?: RequestInit) => {

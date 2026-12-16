@@ -77,6 +77,7 @@ function isSiteMirrorPath(pathname: string): boolean {
     pathname === "/c" ||
     pathname === "/c/" ||
     pathname.startsWith("/c/") ||
+    pathname.startsWith("/assets/") ||
     pathname === "/favicon.ico"
   );
 }
