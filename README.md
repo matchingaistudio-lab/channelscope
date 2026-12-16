@@ -351,7 +351,7 @@ npm run gate:payments
 
 **البنية المنشورة:**
 
-- Remote D1: `channelscope-db` (`worker/wrangler.toml` يحمل `database_id` الإنتاجي) — 37 قناة كريبتو عربية نشطة/مراقبة ولقطات يومية؛ عناوين الإيداع والاشتراكات تُنشأ عند استخدام Pro.
+- Remote D1: `channelscope-db` (`worker/wrangler.toml` يحمل `database_id` الإنتاجي) — 29 قناة كريبتو عربية نشطة/مراقبة ولقطات يومية؛ لا تدخل لقطات المعاينة الحية من البوت (`gate_verdict IS NULL`) إلى الموقع العام أو الترتيب، والترتيب يستبعد القنوات دون 1000 مشترك. عناوين الإيداع والاشتراكات تُنشأ عند استخدام Pro.
 - Worker: `channelscope.matchingai-studio.workers.dev` مع Cron كل 15 دقيقة لمراقب الإيداعات + Webhook للبوت + صفحات `/kit/<channel>` + مرآة الموقع.
 - Cloudflare Pages: مشروع `channelscope` (إنتاج على فرع `main`). الـ Workflow يعيد البناء والنشر يوميًا.
 - GitHub Actions (`Collect and Publish`): Secrets المضبوطة هي `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN` (صلاحيات D1 Edit + Pages Edit فقط), `TELEGRAM_BOT_TOKEN`, `TELEGRAM_LEADERBOARD_CHAT_ID`؛ والمتغيرات `SITE_BASE_URL=https://channelscope.matchingai-studio.workers.dev`, `TELEGRAM_BOT_URL=https://t.me/ChannelScopeeBot`, `CLOUDFLARE_PAGES_PROJECT=channelscope`.

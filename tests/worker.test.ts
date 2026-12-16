@@ -168,6 +168,12 @@ test("POST /start returns the Arabic welcome and records the user", async () => 
     assert.match(payload.text, /@channel/);
     assert.match(payload.text, /Media Kit/);
     assert.match(payload.text, /ChannelScope Ranking/);
+    assert.deepEqual(payload.reply_markup?.inline_keyboard, [
+      [
+        { text: "🌐 موقع ChannelScope", url: "https://kit.example.test/" },
+        { text: "📊 قناة الترتيب اليومي", url: "https://t.me/ChannelScopeRanking" },
+      ],
+    ]);
 
     const user = await db
       .prepare("SELECT telegram_user_id, username FROM users WHERE telegram_user_id = ?")
@@ -210,12 +216,14 @@ test("sending a channel handle fetches t.me once, stores snapshot/posts in D1, a
     assert.match(card.text, /بعلامة مائية/);
 
     const keyboard = card.reply_markup?.inline_keyboard;
+    const shareUrl = `https://t.me/share/url?url=${encodeURIComponent("https://kit.example.test/kit/testchan")}&text=${encodeURIComponent("Media Kit قناة قناة الاختبار على ChannelScope")}`;
     assert.deepEqual(keyboard, [
       [{ text: "ترقية إلى Pro (10 USDT)", callback_data: "pro:upgrade" }],
       [
         { text: "🔗 فتح Media Kit", url: "https://kit.example.test/kit/testchan" },
         { text: "📊 قناة الترتيب اليومي", url: "https://t.me/ChannelScopeRanking" },
       ],
+      [{ text: "📤 شارك Media Kit", url: shareUrl }],
     ]);
 
     const channel = await db
@@ -570,6 +578,7 @@ test("webhook secret header protects POST /telegram/webhook and /kit renders wat
     const html = await kit.text();
     assert.match(html, /نسخة مجانية/);
     assert.match(html, /علامة مائية/);
+    assert.match(html, /<meta name="robots" content="noindex, nofollow" \/>/);
     assert.match(html, /watermark-layer/);
     assert.match(html, /قناة &lt;تجربة&gt; &amp; أخبار &quot;الكريبتو&quot;/);
     assert.ok(!html.includes("<تجربة>"));
@@ -579,6 +588,12 @@ test("webhook secret header protects POST /telegram/webhook and /kit renders wat
     assert.match(html, /📊|Media Kit/);
     assert.match(html, /هل لديك قناة كريبتو/);
     assert.ok(html.includes('href="https://t.me/CustomBot"'), "free kit must link to the bot growth CTA");
+    assert.ok(
+      html.includes(
+        'href="https://t.me/share/url?url=http%3A%2F%2Flocalhost%3A8787%2Fkit%2Fkitchan&amp;text=',
+      ),
+      "free kit must expose a one-click Telegram share link",
+    );
 
     // Automated opt-out guard: opted-out channel is no longer rendered publicly.
     await db

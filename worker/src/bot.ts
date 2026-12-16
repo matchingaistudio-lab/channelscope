@@ -199,12 +199,27 @@ export function formatDepositMessage(address: string, derivationPath: string): s
   ].join("\n");
 }
 
-function upgradeKeyboard(kitUrl: string): NonNullable<SendMessagePayload["reply_markup"]> {
+function upgradeKeyboard(
+  kitUrl: string,
+  shareUrl: string,
+): NonNullable<SendMessagePayload["reply_markup"]> {
   return {
     inline_keyboard: [
       [{ text: UPGRADE_BUTTON_TEXT, callback_data: UPGRADE_CALLBACK_DATA }],
       [
         { text: "🔗 فتح Media Kit", url: kitUrl },
+        { text: "📊 قناة الترتيب اليومي", url: RANKING_CHANNEL_URL },
+      ],
+      [{ text: "📤 شارك Media Kit", url: shareUrl }],
+    ],
+  };
+}
+
+function startKeyboard(baseUrl: string): NonNullable<SendMessagePayload["reply_markup"]> {
+  return {
+    inline_keyboard: [
+      [
+        { text: "🌐 موقع ChannelScope", url: `${baseUrl.replace(/\/+$/, "")}/` },
         { text: "📊 قناة الترتيب اليومي", url: RANKING_CHANNEL_URL },
       ],
     ],
@@ -298,12 +313,13 @@ async function handleChannelRequest(
   }
 
   const kitUrl = `${baseUrl}/kit/${username}`;
+  const shareUrl = `https://t.me/share/url?url=${encodeURIComponent(kitUrl)}&text=${encodeURIComponent(`Media Kit قناة ${data.snapshot.title} على ChannelScope`)}`;
   const proAvailable = Boolean(deps.env.BEP20_XPUB?.trim());
   await deps.telegram.sendMessage({
     chat_id: chatId,
     text: formatChannelCard(data, kitUrl, source, pro),
     parse_mode: "HTML",
-    ...(proAvailable ? { reply_markup: upgradeKeyboard(kitUrl) } : {}),
+    ...(proAvailable ? { reply_markup: upgradeKeyboard(kitUrl, shareUrl) } : {}),
   });
 }
 
@@ -388,6 +404,7 @@ async function handleMessage(message: TelegramMessage, deps: BotDeps, now: Date)
       text: START_MESSAGE,
       parse_mode: "HTML",
       disable_web_page_preview: true,
+      reply_markup: startKeyboard(deps.baseUrl),
     });
     return;
   }

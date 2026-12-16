@@ -31,10 +31,20 @@ export interface LeaderboardPostOptions {
   now?: Date;
 }
 
+export interface LeaderboardButton {
+  text: string;
+  url: string;
+}
+
+export interface LeaderboardReplyMarkup {
+  inline_keyboard: LeaderboardButton[][];
+}
+
 export interface LeaderboardPost {
   text: string;
   channels: RankedChannel[];
   period: LeaderboardPeriod;
+  replyMarkup: LeaderboardReplyMarkup;
 }
 
 const PERIOD_LABELS: Record<LeaderboardPeriod, string> = {
@@ -70,24 +80,40 @@ export function buildLeaderboardPost(data: SiteData, options: LeaderboardPostOpt
   const dateLabel = formatUtcTimestamp((options.now ?? new Date()).toISOString()).slice(0, 10);
   const header = `🏆 <b>أفضل ${channels.length} قنوات كريبتو عربية نموًا وتفاعلًا</b>`;
 
+  const botBase = options.botUrl.replace(/\/+$/, "");
+  const botQuerySeparator = botBase.includes("?") ? "&" : "?";
+  const siteBase = options.siteBaseUrl.replace(/\/+$/, "");
   const lines: string[] = [header, `🗓 <b>${PERIOD_LABELS[period]}</b> — ${escapeHtml(dateLabel)}`, ""];
 
   for (const channel of channels) {
+    const claimUrl = `${botBase}${botQuerySeparator}start=ch_${encodeURIComponent(channel.username)}`;
     lines.push(
       `${channel.rank}. <b>${escapeHtml(channel.title)}</b> — @${escapeHtml(channel.username)}`,
       `   👥 المشتركون: ${escapeHtml(displayCount(channel.subscribers))} · 👀 متوسط المشاهدات: ${escapeHtml(displayCount(channel.stats.avgViews))}`,
       `   📈 النمو: ${escapeHtml(formatRate(channel.growthRate, true))} · 💬 التفاعل: ${escapeHtml(formatRate(channel.engagementRate))}`,
-      `   🔗 <a href="${escapeHtml(`${options.siteBaseUrl}/c/${channel.username}/`)}">صفحة القناة</a>`,
+      `   🔗 <a href="${escapeHtml(`${options.siteBaseUrl}/c/${channel.username}/`)}">صفحة القناة</a> · <a href="${escapeHtml(claimUrl)}">هل هي قناتك؟ أنشئ Media Kit</a>`,
     );
   }
 
   lines.push(
     "",
-    `📊 الترتيب الكامل: <a href="${escapeHtml(`${options.siteBaseUrl}/`)}">ChannelScope</a>`,
-    `🤖 أنشئ Media Kit لقناتك في 30 ثانية: <a href="${escapeHtml(options.botUrl)}">افتح البوت</a>`,
+    `📊 الترتيب الكامل: <a href="${escapeHtml(`${siteBase}/`)}">ChannelScope</a>`,
+    `🤖 هل تملك قناة كريبتو؟ أنشئ Media Kit لقناتك في 30 ثانية: <a href="${escapeHtml(botBase)}">افتح البوت</a>`,
   );
 
-  return { text: lines.join("\n"), channels, period };
+  return {
+    text: lines.join("\n"),
+    channels,
+    period,
+    replyMarkup: {
+      inline_keyboard: [
+        [
+          { text: "🚀 أنشئ Media Kit لقناتك", url: botBase },
+          { text: "📊 ترتيب القنوات", url: `${siteBase}/` },
+        ],
+      ],
+    },
+  };
 }
 
 export interface PublishLeaderboardOptions {
@@ -118,6 +144,7 @@ async function sendTelegramMessage(options: {
   chatId: string;
   apiBase: string;
   text: string;
+  replyMarkup: LeaderboardReplyMarkup;
   fetchImpl: typeof fetch;
 }): Promise<void> {
   const apiBase = options.apiBase.trim().replace(/\/+$/, "");
@@ -131,6 +158,7 @@ async function sendTelegramMessage(options: {
         text: options.text,
         parse_mode: "HTML",
         disable_web_page_preview: true,
+        reply_markup: options.replyMarkup,
       }),
       signal: AbortSignal.timeout(TELEGRAM_TIMEOUT_MS),
     });
@@ -190,6 +218,7 @@ export async function publishLeaderboard(options: PublishLeaderboardOptions): Pr
     chatId,
     apiBase: apiBase || DEFAULT_TELEGRAM_API_BASE,
     text: built.text,
+    replyMarkup: built.replyMarkup,
     fetchImpl: options.fetchImpl ?? fetch,
   });
 

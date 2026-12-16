@@ -43,7 +43,7 @@ function html(body: string, status = 200): Response {
 function simpleKitPage(title: string, message: string): string {
   return `<!doctype html>
 <html lang="ar" dir="rtl">
-<head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+<head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" /><meta name="robots" content="noindex, nofollow" />
 <title>${escapeHtml(title)} | ChannelScope</title>
 <style>body{margin:0;font-family:"Segoe UI",Tahoma,Arial,sans-serif;background:#f5f7fb;color:#162033;display:grid;place-items:center;min-height:100vh;padding:20px}.card{max-width:560px;background:#fff;border:1px solid #e3e8f2;border-radius:18px;padding:26px;box-shadow:0 8px 24px rgba(16,30,54,.06);text-align:center}h1{font-size:20px;margin:0 0 10px;color:#0b1220}p{color:#5b6780;margin:0;line-height:1.7}</style></head>
 <body><main class="card"><h1>${escapeHtml(title)}</h1><p>${escapeHtml(message)}</p></main></body>
@@ -243,6 +243,7 @@ async function handleKit(
     renderMediaKitPage(data, {
       watermark: !pro,
       botUrl: env.TELEGRAM_BOT_URL?.trim() || "https://t.me/ChannelScopeeBot",
+      pageUrl: `${resolveBaseUrl(request, env, overrides)}/kit/${data.channel.username}`,
     }),
     200,
   );

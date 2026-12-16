@@ -139,6 +139,10 @@ test("channel pages are noindex below 7 PASS snapshots and index,follow at 7+", 
       optedOut: true,
       snapshots: growingSnapshots(8, 9_000, 500, 900),
     });
+    seedChannel(raw, {
+      username: "live_preview_chan",
+      snapshots: growingSnapshots(8, 9_000, 500, 900).map((snapshot) => ({ ...snapshot, gate: null })),
+    });
 
     const data = await loadFromRaw(raw);
     const byName = new Map(data.channels.map((channel) => [channel.username, channel]));
@@ -151,6 +155,11 @@ test("channel pages are noindex below 7 PASS snapshots and index,follow at 7+", 
     assert.equal(byName.get("delta_gate")?.indexable, false);
     assert.equal(byName.get("fresh_chan")?.indexable, false);
     assert.equal(byName.has("optout_chan"), false, "opted-out channels must never enter site data");
+    assert.equal(
+      byName.has("live_preview_chan"),
+      false,
+      "bot live previews without a PASS gate verdict must never become public site pages",
+    );
 
     const files = siteFiles(data);
     assert.ok(files.has("index.html"));
@@ -191,6 +200,7 @@ test("channel pages are noindex below 7 PASS snapshots and index,follow at 7+", 
     }
 
     assert.equal(files.has("c/optout_chan/index.html"), false, "opted-out channel page must not be generated");
+    assert.equal(files.has("c/live_preview_chan/index.html"), false, "live preview page must not be generated");
 
     const sitemap = files.get("sitemap.xml");
     assert.ok(sitemap);
@@ -202,7 +212,7 @@ test("channel pages are noindex below 7 PASS snapshots and index,follow at 7+", 
     assert.match(sitemap, /<loc>https:\/\/site\.example\.test\/<\/loc>/);
     assert.match(sitemap, /<loc>https:\/\/site\.example\.test\/c\/alpha_crypto\/<\/loc>/);
     assert.match(sitemap, /<loc>https:\/\/site\.example\.test\/c\/gamma_chan\/<\/loc>/);
-    for (const excluded of ["beta_news", "delta_gate", "fresh_chan", "optout_chan"]) {
+    for (const excluded of ["beta_news", "delta_gate", "fresh_chan", "optout_chan", "live_preview_chan"]) {
       assert.equal(sitemap.includes(excluded), false, `sitemap must exclude ${excluded}`);
     }
     for (const block of sitemap.match(/<url>[\s\S]*?<\/url>/g) ?? []) {
@@ -262,6 +272,19 @@ test("home page renders the 30-second Media Kit tool, leaderboard and escapes ti
   }
 });
 
+test("ranking ignores tiny channels below the minimum subscriber threshold", async () => {
+  const raw = createRawDb();
+  try {
+    seedChannel(raw, { username: "tiny_chan", snapshots: growingSnapshots(2, 100, 50, 900) });
+    seedChannel(raw, { username: "real_chan", snapshots: growingSnapshots(2, 5_000, 500, 800) });
+    const data = await loadFromRaw(raw);
+    const rankedNames = data.ranked.map((channel) => channel.username);
+    assert.deepEqual(rankedNames, ["real_chan"]);
+  } finally {
+    raw.close();
+  }
+});
+
 test("leaderboard post picks top 5 by growth + engagement with escaped titles and bot link", async () => {
   const raw = createRawDb();
   try {
@@ -301,10 +324,15 @@ test("leaderboard post picks top 5 by growth + engagement with escaped titles an
     assert.equal(post.text.includes("& الرائدة"), false, "ampersands in titles must be escaped");
     assert.ok(post.text.includes(`href="${BOT_URL}"`));
     assert.ok(post.text.includes(`href="${SITE_BASE}/c/rank_f/"`));
+    assert.ok(post.text.includes(`href="${BOT_URL}?start=ch_rank_f"`), "each ranked channel must deep-link owners into the bot");
+    assert.ok(post.text.includes("هل هي قناتك؟"));
+    assert.equal(post.replyMarkup.inline_keyboard[0][0].url, BOT_URL);
+    assert.equal(post.replyMarkup.inline_keyboard[0][1].url, `${SITE_BASE}/`);
     assert.ok(post.text.includes("النمو:"));
     assert.ok(post.text.includes("التفاعل:"));
     assert.equal(post.text.includes("@rank_a"), false, "6th channel must be outside the top 5");
-    assert.equal(post.text.includes("optout_rank"), false);
+    assert.equal(post.text.includes("@optout_rank"), false);
+    assert.equal(post.text.includes("@rank_f?start="), false, "deep links must target the bot, not the handle");
 
     const smaller = buildLeaderboardPost(data, {
       period: "daily",
@@ -401,6 +429,9 @@ test("publishLeaderboard --dry-run performs no network call; real send uses Bot 
     assert.equal(requests[0].body.parse_mode, "HTML");
     assert.equal(requests[0].body.disable_web_page_preview, true);
     assert.equal(requests[0].body.text, sent.post);
+    const replyMarkup = requests[0].body.reply_markup as { inline_keyboard: Array<Array<{ text: string; url: string }>> };
+    assert.equal(replyMarkup.inline_keyboard[0][0].url, BOT_URL);
+    assert.equal(replyMarkup.inline_keyboard[0][1].url, `${SITE_BASE}/`);
   } finally {
     raw.close();
   }

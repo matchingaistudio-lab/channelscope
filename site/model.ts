@@ -16,12 +16,16 @@ export const DEFAULT_SITE_BASE_URL = "https://channelscope.pages.dev";
 export const DEFAULT_BOT_URL = "https://t.me/ChannelScopeBot";
 export const DEFAULT_LEADERBOARD_LIMIT = 5;
 export const HOME_LEADERBOARD_LIMIT = 10;
+/** Tiny channels are excluded from the public ranking to keep it meaningful for advertisers. */
+export const MIN_RANKED_SUBSCRIBERS = 1000;
 
 export type SqlExecutor = (sql: string) => Promise<Record<string, unknown>[]>;
 
 /**
- * Shared read-only SQL. The posts query expands only the latest PASS (or live)
- * snapshot per channel so the site build never loads unbounded history.
+ * Shared read-only SQL. Only gate-verified PASS snapshots enter the public site;
+ * bot live previews (gate_verdict IS NULL) stay private to the bot and never
+ * create public pages or ranking entries. The posts query expands only the
+ * latest PASS snapshot per channel so the site build never loads unbounded history.
  */
 export const SITE_SQL = {
   channels: `SELECT id, username, title, opted_out_at
@@ -30,7 +34,7 @@ export const SITE_SQL = {
   snapshots: `SELECT id, channel_id, captured_at, source, title, subscribers, subscribers_raw,
             posts_count, views_covered, gate_verdict
      FROM snapshots
-     WHERE gate_verdict IS NULL OR gate_verdict = 'PASS'
+     WHERE gate_verdict = 'PASS'
      ORDER BY channel_id ASC, captured_at ASC, id ASC`,
   posts: `WITH latest_snapshots AS (
        SELECT s.id,
@@ -39,7 +43,7 @@ export const SITE_SQL = {
                 ORDER BY s.captured_at DESC, s.id DESC
               ) AS rn
        FROM snapshots s
-       WHERE s.gate_verdict IS NULL OR s.gate_verdict = 'PASS'
+       WHERE s.gate_verdict = 'PASS'
      )
      SELECT p.snapshot_id, p.post_id, p.posted_at, p.views, p.views_raw,
             p.text_length, p.has_text, p.has_arabic
@@ -341,7 +345,12 @@ export async function loadSiteDataFromExecutor(executor: SqlExecutor, now: Date 
   channels.sort((left, right) => left.username.localeCompare(right.username));
 
   const ranked: RankedChannel[] = channels
-    .filter((channel) => channel.growthRate !== null || channel.engagementRate !== null)
+    .filter(
+      (channel) =>
+        channel.subscribers !== null &&
+        channel.subscribers >= MIN_RANKED_SUBSCRIBERS &&
+        (channel.growthRate !== null || channel.engagementRate !== null),
+    )
     .sort((left, right) => {
       if (right.score !== left.score) return right.score - left.score;
       const growthDelta = (right.growthRate ?? 0) - (left.growthRate ?? 0);

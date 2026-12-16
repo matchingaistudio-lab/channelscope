@@ -43,6 +43,8 @@ export interface MediaKitRenderOptions {
   watermark?: boolean;
   /** Public bot URL used in the free-page growth CTA (defaults to the production bot). */
   botUrl?: string;
+  /** Public URL of this Media Kit page, used for the one-click Telegram share link. */
+  pageUrl?: string;
 }
 
 /**
@@ -53,6 +55,10 @@ export interface MediaKitRenderOptions {
 export function renderMediaKitPage(data: ChannelSnapshotData, options: MediaKitRenderOptions = {}): string {
   const watermark = options.watermark !== false;
   const botUrl = escapeHtml((options.botUrl?.trim() || "https://t.me/ChannelScopeeBot").replace(/\/+$/, ""));
+  const pageUrlRaw = options.pageUrl?.trim() ?? "";
+  const shareUrl = pageUrlRaw
+    ? `https://t.me/share/url?url=${encodeURIComponent(pageUrlRaw)}&text=${encodeURIComponent(`Media Kit قناة ${data.snapshot.title} على ChannelScope`)}`
+    : "";
   const { channel, snapshot, stats } = data;
   const title = escapeHtml(snapshot.title);
   const username = escapeHtml(channel.username);
@@ -108,12 +114,30 @@ export function renderMediaKitPage(data: ChannelSnapshotData, options: MediaKitR
     font-size: 12.5px;
     margin-top: 6px;
   }
+  .growth-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    justify-content: center;
+    align-items: center;
+    margin-top: 10px;
+  }
   .growth-cta {
     display: inline-block;
-    margin-top: 10px;
     background: #0b1220;
     color: #fff !important;
     text-decoration: none;
+    border-radius: 12px;
+    padding: 11px 18px;
+    font-weight: 800;
+    font-size: 13.5px;
+  }
+  .growth-share {
+    display: inline-block;
+    background: #fff;
+    color: #0b1220 !important;
+    text-decoration: none;
+    border: 1px solid #d9c68b;
     border-radius: 12px;
     padding: 11px 18px;
     font-weight: 800;
@@ -140,7 +164,11 @@ export function renderMediaKitPage(data: ChannelSnapshotData, options: MediaKitR
     : "تم إنشاء هذه الصفحة تلقائيًا بواسطة ChannelScope — Media Kit Pro.";
   const footerWatermark = watermark
     ? `\n      <div class="watermark-line">💧 ${WATERMARK_TEXT} — البيانات تقديرية وقابلة للتغير وقد لا تشمل جميع المنشورات.</div>
-      <div><a class="growth-cta" href="${botUrl}" rel="noopener">🚀 هل لديك قناة كريبتو؟ أنشئ Media Kit لقناتك في 30 ثانية</a></div>
+      <div class="growth-actions">
+        <a class="growth-cta" href="${botUrl}" rel="noopener">🚀 هل لديك قناة كريبتو؟ أنشئ Media Kit لقناتك في 30 ثانية</a>${
+          shareUrl ? `\n        <a class="growth-share" href="${escapeHtml(shareUrl)}" rel="noopener">📤 شارك الصفحة</a>` : ""
+        }
+      </div>
       <span class="growth-note">إزالة العلامة المائية متاحة عبر اشتراك Pro في البوت.</span>`
     : "";
 
@@ -149,6 +177,7 @@ export function renderMediaKitPage(data: ChannelSnapshotData, options: MediaKitR
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta name="robots" content="noindex, nofollow" />
 <title>${pageTitle}</title>
 <style>
   :root {
