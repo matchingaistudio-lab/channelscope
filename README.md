@@ -351,23 +351,22 @@ npm run gate:payments
 
 **البنية المنشورة:**
 
-- Remote D1: `channelscope-db` (`worker/wrangler.toml` يحمل `database_id` الإنتاجي) — 12 قناة، لقطات يومية، و0 عناوين إيداع/اشتراكات حتى تفعيل Pro.
+- Remote D1: `channelscope-db` (`worker/wrangler.toml` يحمل `database_id` الإنتاجي) — 12 قناة ولقطات يومية؛ عناوين الإيداع والاشتراكات تُنشأ عند استخدام Pro.
 - Worker: `channelscope.matchingai-studio.workers.dev` مع Cron كل 15 دقيقة لمراقب الإيداعات + Webhook للبوت + صفحات `/kit/<channel>` + مرآة الموقع.
 - Cloudflare Pages: مشروع `channelscope` (إنتاج على فرع `main`). الـ Workflow يعيد البناء والنشر يوميًا.
 - GitHub Actions (`Collect and Publish`): Secrets المضبوطة هي `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN` (صلاحيات D1 Edit + Pages Edit فقط), `TELEGRAM_BOT_TOKEN`, `TELEGRAM_LEADERBOARD_CHAT_ID`؛ والمتغيرات `SITE_BASE_URL=https://channelscope.matchingai-studio.workers.dev`, `TELEGRAM_BOT_URL=https://t.me/ChannelScopeeBot`, `CLOUDFLARE_PAGES_PROJECT=channelscope`.
 - صفحات القنوات تبدأ بـ `noindex, nofollow` وتتحول تلقائيًا إلى `index, follow` وتدخل `sitemap.xml` بعد تراكم 7 لقطات `PASS` لكل قناة.
 
-**تفعيل Pro (بانتظار xpub حقيقي من المالك):**
+**تفعيل Pro (مفعّل بـ xpub حقيقي Watch-only):**
 
-- زر Pro مخفي حاليًا (Fail-Closed) لأن `BEP20_XPUB` غير مضبوط على الـ Worker؛ لا يستخدم الإنتاج أبدًا الـ xpub التجريبي الموجود في `.env.example`.
-- لا تحتاج أي تعديل كود أو إعادة نشر عند توفر المفتاح: الـ Worker يفحص وجود `BEP20_XPUB` وقت التشغيل. أضف السر عبر pipe دون ظهوره في سجل الأوامر:
+- `BEP20_XPUB` مضبوط كسر Worker (ديسمبر 2026) بعد فحصه محليًا عبر `npm run xpub:check` (depth 3، watch-only، يشتق مسار `m/44'/60'/0'/0/i`). القيمة الحقيقية لا توجد في Git ولا في أي سجل؛ لا يستخدم الإنتاج أبدًا الـ xpub التجريبي الموجود في `.env.example`.
+- زر الترقية يظهر الآن في بطاقة القناة عبر البوت (ويعود للاختفاء تلقائيًا Fail-Closed إذا أُزيل السر). أول ضغطة تنشئ عنوان إيداع BEP20 دائمًا وفريدًا للمستخدم، ومراقب Cron يقيّد دفعات USDT BEP20 الرسمية النهائية (10 تأكيدات) في دفتر `BigInt` ويفعّل/يجدد Pro تلقائيًا.
+- لتدوير المفتاح لاحقًا (من مالك المحفظة فقط) عبر stdin دون ظهوره في سجل الأوامر:
   ```powershell
-  Get-Clipboard | npm run xpub:check
-  Get-Clipboard | node scripts/wrangler.ts secret put BEP20_XPUB -c worker/wrangler.toml
-  Set-Clipboard -Value " "
+  Get-Content <xpub-file> | npm run xpub:check
+  Get-Content <xpub-file> | node scripts/wrangler.ts secret put BEP20_XPUB -c worker/wrangler.toml
   ```
 - استخدم **xpub فقط** (Watch-only) بمستوى الحساب `m/44'/60'/0'` (depth 3) أو مستوى السلسلة الخارجية `m/44'/60'/0'/0` (depth 4) من محفظة تملكها. يُرفض master xpub وأي `xprv`/`tprv`/`ypub`/`zpub`.
-- بعد إضافته: أرسل أي قناة للبوت وستظهر أزرار ترقية Pro؛ أول ضغطة تنشئ عنوان إيداع دائم للمستخدم، ومراقب Cron يراقب USDT BEP20 الرسمي ويقيّد الدفعات النهائية (10 تأكيدات) في دفتر `BigInt` ويفعّل/يجدد Pro تلقائيًا.
 
 ## ملاحظات أمنية
 
@@ -380,4 +379,4 @@ npm run gate:payments
 - مولّد الموقع يقرأ فقط ولا يكتب في D1؛ يتحقق من صيغة `username` ويهرب كل العناوين من HTML/XML، ولا يولّد صفحات للقنوات المنسحبة أو غير ذات اللقطات. ملف `site/dist` مستبعد من Git.
 - منشور الترتيب لا يُرسل شيئًا في وضع `--dry-run`، ولا يتصل بالشبكة قبل التحقق من وجود التوكن ومعرّف القناة؛ رسائل الأخطاء لا تحتوي التوكن.
 - الـ Workflow يستخدم فقط أسرار GitHub (`CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_LEADERBOARD_CHAT_ID`) ولا يخزّن أي مفاتيح في المستودع.
-- الحالة الإنتاجية وتفعيل Pro موضحان في القسم 8. لا تُستخدم أبدًا عناوين xpub التجريبي لأموال حقيقية؛ وبقاء Pro مخفيًا حتى إضافة `BEP20_XPUB` الحقيقي هو السلوك الصحيح Fail-Closed.
+- الحالة الإنتاجية وتفعيل Pro موضحان في القسم 8. لا تُستخدم أبدًا عناوين xpub التجريبي لأموال حقيقية؛ وإزالة `BEP20_XPUB` تعيد إخفاء زر Pro تلقائيًا (Fail-Closed).
