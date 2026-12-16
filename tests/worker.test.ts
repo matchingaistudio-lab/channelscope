@@ -342,6 +342,28 @@ test("Pro callback derives and stores a permanent unique BEP20 address per user 
   }
 });
 
+test("Fail-Closed: hides the Pro upgrade button when BEP20_XPUB is not configured", async () => {
+  const db = createTestDatabase();
+  try {
+    const telegram = new FakeTelegram();
+    const fetchImpl = (async (input: string | URL | Request) => {
+      if (String(input) === "https://t.me/s/testchan") return htmlResponse(channelPage());
+      return new Response("not found", { status: 404 });
+    }) as typeof fetch;
+
+    await processTelegramUpdate(
+      messageUpdate(910001, "@testchan"),
+      createDeps(db, telegram, fetchImpl, { BEP20_XPUB: undefined }),
+    );
+
+    assert.equal(telegram.messages.length, 1);
+    assert.match(telegram.messages[0].text, /Media Kit/);
+    assert.equal(telegram.messages[0].reply_markup, undefined);
+  } finally {
+    db.close();
+  }
+});
+
 test("Pro callback refuses xprv/private-key material before creating any deposit address", async () => {
   const db = createTestDatabase();
   try {

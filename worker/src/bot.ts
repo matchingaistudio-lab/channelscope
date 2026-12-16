@@ -290,11 +290,12 @@ async function handleChannelRequest(
   }
 
   const kitUrl = `${baseUrl}/kit/${username}`;
+  const proAvailable = Boolean(deps.env.BEP20_XPUB?.trim());
   await deps.telegram.sendMessage({
     chat_id: chatId,
     text: formatChannelCard(data, kitUrl, source, pro),
     parse_mode: "HTML",
-    reply_markup: upgradeKeyboard(),
+    ...(proAvailable ? { reply_markup: upgradeKeyboard() } : {}),
   });
 }
 
@@ -318,10 +319,13 @@ async function handleLinkCommand(
       (await upsertUser(deps.db, profile, now.toISOString()));
     const pro = await isUserPro(deps.db, userId, now.toISOString());
     if (!pro) {
+      const proAvailable = Boolean(deps.env.BEP20_XPUB?.trim());
       await sendText(
         deps,
         chatId,
-        "🔒 ربط قناة بـ Media Kit بدون علامة مائية متاح لمشتركي Pro النشطين.\nاضغط زر «ترقية إلى Pro (10 USDT)» في بطاقة القناة للحصول على عنوان الإيداع.",
+        proAvailable
+          ? "🔒 ربط قناة بـ Media Kit بدون علامة مائية متاح لمشتركي Pro النشطين.\nاضغط زر «ترقية إلى Pro (10 USDT)» في بطاقة القناة للحصول على عنوان الإيداع."
+          : "🔒 ربط قناة بـ Media Kit بدون علامة مائية متاح لمشتركي Pro النشطين.\n💎 الاشتراك في Pro غير مفعّل حاليًا؛ تابعنا قريبًا.",
       );
       return;
     }
