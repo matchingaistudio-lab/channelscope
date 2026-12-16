@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
@@ -109,4 +110,23 @@ test("xpub shortening does not reveal the full key", () => {
 
 test("readUsdtBalance is exported as a read-only helper", () => {
   assert.equal(typeof readUsdtBalance, "function");
+});
+
+test("xpub:check validates stdin xpub, prints derived addresses and never echoes the full key", () => {
+  const xpub = readTestXpub();
+  const script = path.join(import.meta.dirname, "check-xpub.ts");
+  const ok = spawnSync(process.execPath, [script], { input: xpub, encoding: "utf8" });
+  assert.equal(ok.status, 0, ok.stderr);
+  assert.match(ok.stdout, /VALID watch-only xpub/);
+  assert.match(ok.stdout, /depth: 3/);
+  assert.match(ok.stdout, /m\/44'\/60'\/0'\/0\/0/);
+  assert.ok(!ok.stdout.includes(xpub));
+  assert.ok(!ok.stderr.includes(xpub));
+
+  const badInput = "xprv9s21ZrQH143K3FakePrivateKeyShouldBeRejected";
+  const rejected = spawnSync(process.execPath, [script], { input: badInput, encoding: "utf8" });
+  assert.equal(rejected.status, 1);
+  assert.match(rejected.stderr, /INVALID xpub/);
+  assert.match(rejected.stderr, /Refusing extended PRIVATE key material/);
+  assert.ok(!rejected.stderr.includes(badInput));
 });

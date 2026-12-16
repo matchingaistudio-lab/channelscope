@@ -3,7 +3,7 @@
 - **اليوم 1 (مكتمل):** بوابة البيانات Fail-Closed + بوابة الدفع watch-only.
 - **اليوم 2–3 (مكتمل):** قاعدة بيانات D1 (`schema.sql`) + حفظ نتائج scraper محليًا عبر Wrangler + بوت تيليجرام (Worker) + Media Kit مجاني بعلامة مائية.
 - **اليوم 4 (مكتمل، مُختبر محليًا):** مراقب إيداعات USDT BEP20 عبر Worker Cron + دفتر أرصدة `BigInt` + تفعيل/تجديد Pro تلقائيًا + تذكير قبل يومين من الانتهاء + إزالة العلامة المائية من `/kit` للقنوات المرتبطة بـ Pro نشط.
-- **اليوم 5 (الحالي، محلي فقط):** مولّد موقع ثابت عربي RTL في `site/` (رئيسية + صفحات قنوات بقاعدة `noindex` حتى 7 لقطات + `sitemap.xml`/`robots.txt`) + ناشر منشور الترتيب لأفضل 5 قنوات مع `--dry-run` + Workflow أتمتة GitHub Actions (سحب ← D1 ← توليد ← Cloudflare Pages ← منشور الترتيب).
+- **اليوم 5 (مُطلق فعليًا):** مولّد موقع ثابت عربي RTL في `site/` (رئيسية + صفحات قنوات بقاعدة `noindex` حتى 7 لقطات + `sitemap.xml`/`robots.txt`) + ناشر منشور الترتيب لأفضل 5 قنوات مع `--dry-run` + Workflow أتمتة GitHub Actions (سحب ← D1 ← توليد ← Cloudflare Pages ← منشور الترتيب). الموقع منشور على Cloudflare Pages مع **مرآة مجانية على Worker** (`https://channelscope.matchingai-studio.workers.dev/`) لأن `pages.dev` محجوب على بعض الشبكات المحلية.
 
 القواعد الصارمة في [`AGENTS.md`](./AGENTS.md). المتطلبات: **Node.js >= 24** و npm. (Node 24 يشغّل TypeScript مباشرةً بدون build step.)
 
@@ -210,11 +210,12 @@ node scripts/wrangler.ts d1 execute channelscope-db --local --command="SELECT us
 ### و) أوامر مساعدة
 
 ```powershell
-npm test                # 49 اختبارًا: البوابتان، schema.sql، البوت، Media Kit، المراقب/Pro، وموقع/ترتيب اليوم 5
+npm test                # 52 اختبارًا: البوابتان، schema.sql، البوت، Media Kit، المراقب/Pro، وموقع/ترتيب اليوم 5
 npm run typecheck       # TypeScript صارم لكل الملفات
 npm run worker:dry-run  # بناء Worker والتحقق من الحجم والـ bindings وcron بدون نشر
 npm run gate:data       # بوابة البيانات (Day 1)
 npm run gate:payments   # بوابة الدفع watch-only (Day 1)
+npm run xpub:check      # فحص xpub من stdin محليًا (watch-only) قبل تفعيل Pro
 npm run site:build      # توليد الموقع الثابت إلى site/dist (Day 5)
 npm run site:preview    # معاينة الموقع محليًا على http://127.0.0.1:8090/
 npm run leaderboard:dry-run    # طباعة منشور الترتيب بدون إرسال (Day 5)
@@ -304,7 +305,7 @@ Remove-Item Env:TELEGRAM_BOT_TOKEN, Env:TELEGRAM_LEADERBOARD_CHAT_ID, Env:TELEGR
 
 ### ج) أتمتة GitHub Actions (`.github/workflows/collect-and-publish.yml`)
 
-الـ Workflow جاهز في المستودع (لم يُشغَّل ولم يُنشر شيء أثناء التطوير). يعمل يوميًا الساعة 06:00 UTC عبر `schedule`، ويدويًا عبر `workflow_dispatch` مع اختيار `period` (`daily` أو `weekly`). الخطوات بالترتيب:
+الـ Workflow مُفعّل ويعمل في المستودع (نجح أول تشغيل إنتاجي، والتفاصيل في القسم 8). يعمل يوميًا الساعة 06:00 UTC عبر `schedule`، ويدويًا عبر `workflow_dispatch` مع اختيار `period` (`daily` أو `weekly`). الخطوات بالترتيب:
 
 1. `npm ci` ثم `npm run typecheck` و`npm test`.
 2. تطبيق `schema.sql` على remote D1 (idempotent).
@@ -313,7 +314,7 @@ Remove-Item Env:TELEGRAM_BOT_TOKEN, Env:TELEGRAM_LEADERBOARD_CHAT_ID, Env:TELEGR
 5. `node scripts/wrangler.ts pages deploy site/dist --project-name "$CLOUDFLARE_PAGES_PROJECT" --branch main` — النشر على Cloudflare Pages.
 6. `node site/leaderboard.ts --remote --period ...` — إرسال منشور الترتيب إلى قناة الترتيب عبر Telegram Bot API.
 
-**إعداد لمرة واحدة عند رغبتك في التفعيل الفعلي لاحقًا (ليس جزءًا من الاختبار المحلي):**
+**إعداد الإنتاج لمرة واحدة (تم بالفعل في هذا المستودع؛ للتوثيق):**
 
 1. أنشئ قاعدة D1 بعيدة وحدّث `database_id` في `worker/wrangler.toml`:
    ```powershell
@@ -338,6 +339,36 @@ npm run gate:payments
 - تتحقق من `chainId 56` وعقد USDT الرسمي `0x55d398326f99059fF775485246999027B3197955` (`decimals = 18`) وتقرأ 5 أرصدة بـ `BigInt`.
 - أسرار الإنتاج (xpub الحقيقي، توكن البوت، سر الـ Webhook) تُوضع لاحقًا عبر `wrangler secret put` ولا تُكتب في `wrangler.toml` أو Git.
 
+## 8) الحالة الإنتاجية وتفعيل Pro
+
+**الروابط الحية:**
+
+- الموقع (مرآة العامل على Cloudflare Workers — تعمل على الشبكات التي تحجب `pages.dev`): `https://channelscope.matchingai-studio.workers.dev/`
+- أصل Cloudflare Pages: `https://channelscope.pages.dev` (يستخدمه الـ Worker كمصدر للمرآة)
+- بوت تيليجرام: `https://t.me/ChannelScopeeBot`
+- قناة الترتيب العامة: `https://t.me/ChannelScopeRanking` (`chat_id = -1006046352441`، البوت مشرف فيها)
+- صحة الـ Worker: `https://channelscope.matchingai-studio.workers.dev/health`
+
+**البنية المنشورة:**
+
+- Remote D1: `channelscope-db` (`worker/wrangler.toml` يحمل `database_id` الإنتاجي) — 12 قناة، لقطات يومية، و0 عناوين إيداع/اشتراكات حتى تفعيل Pro.
+- Worker: `channelscope.matchingai-studio.workers.dev` مع Cron كل 15 دقيقة لمراقب الإيداعات + Webhook للبوت + صفحات `/kit/<channel>` + مرآة الموقع.
+- Cloudflare Pages: مشروع `channelscope` (إنتاج على فرع `main`). الـ Workflow يعيد البناء والنشر يوميًا.
+- GitHub Actions (`Collect and Publish`): Secrets المضبوطة هي `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN` (صلاحيات D1 Edit + Pages Edit فقط), `TELEGRAM_BOT_TOKEN`, `TELEGRAM_LEADERBOARD_CHAT_ID`؛ والمتغيرات `SITE_BASE_URL=https://channelscope.matchingai-studio.workers.dev`, `TELEGRAM_BOT_URL=https://t.me/ChannelScopeeBot`, `CLOUDFLARE_PAGES_PROJECT=channelscope`.
+- صفحات القنوات تبدأ بـ `noindex, nofollow` وتتحول تلقائيًا إلى `index, follow` وتدخل `sitemap.xml` بعد تراكم 7 لقطات `PASS` لكل قناة.
+
+**تفعيل Pro (بانتظار xpub حقيقي من المالك):**
+
+- زر Pro مخفي حاليًا (Fail-Closed) لأن `BEP20_XPUB` غير مضبوط على الـ Worker؛ لا يستخدم الإنتاج أبدًا الـ xpub التجريبي الموجود في `.env.example`.
+- لا تحتاج أي تعديل كود أو إعادة نشر عند توفر المفتاح: الـ Worker يفحص وجود `BEP20_XPUB` وقت التشغيل. أضف السر عبر pipe دون ظهوره في سجل الأوامر:
+  ```powershell
+  Get-Clipboard | npm run xpub:check
+  Get-Clipboard | node scripts/wrangler.ts secret put BEP20_XPUB -c worker/wrangler.toml
+  Set-Clipboard -Value " "
+  ```
+- استخدم **xpub فقط** (Watch-only) بمستوى الحساب `m/44'/60'/0'` (depth 3) أو مستوى السلسلة الخارجية `m/44'/60'/0'/0` (depth 4) من محفظة تملكها. يُرفض master xpub وأي `xprv`/`tprv`/`ypub`/`zpub`.
+- بعد إضافته: أرسل أي قناة للبوت وستظهر أزرار ترقية Pro؛ أول ضغطة تنشئ عنوان إيداع دائم للمستخدم، ومراقب Cron يراقب USDT BEP20 الرسمي ويقيّد الدفعات النهائية (10 تأكيدات) في دفتر `BigInt` ويفعّل/يجدد Pro تلقائيًا.
+
 ## ملاحظات أمنية
 
 - لا يوجد في الكود أي Seed/Mnemonic/Private Key؛ الاشتقاق watch-only من `xpub` فقط، والسكربت يرفض `xprv` و`tprv` و`ypub/zpub` و`xpub` بمستوى master.
@@ -349,4 +380,4 @@ npm run gate:payments
 - مولّد الموقع يقرأ فقط ولا يكتب في D1؛ يتحقق من صيغة `username` ويهرب كل العناوين من HTML/XML، ولا يولّد صفحات للقنوات المنسحبة أو غير ذات اللقطات. ملف `site/dist` مستبعد من Git.
 - منشور الترتيب لا يُرسل شيئًا في وضع `--dry-run`، ولا يتصل بالشبكة قبل التحقق من وجود التوكن ومعرّف القناة؛ رسائل الأخطاء لا تحتوي التوكن.
 - الـ Workflow يستخدم فقط أسرار GitHub (`CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_LEADERBOARD_CHAT_ID`) ولا يخزّن أي مفاتيح في المستودع.
-- النشر الفعلي على Cloudflare وربط بوت حقيقي وإرسال منشور حقيقي إلى قناة عامة أو أموال حقيقية لعناوين xpub التجريبي **ليست جزءًا من هذه المرحلة**؛ الـ Workflow جاهز ويُفعَّل بقرار مستقل بعد الاختبار المحلي.
+- الحالة الإنتاجية وتفعيل Pro موضحان في القسم 8. لا تُستخدم أبدًا عناوين xpub التجريبي لأموال حقيقية؛ وبقاء Pro مخفيًا حتى إضافة `BEP20_XPUB` الحقيقي هو السلوك الصحيح Fail-Closed.

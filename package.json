@@ -10,6 +10,7 @@
   "scripts": {
     "gate:data": "node scraper/health.ts",
     "gate:payments": "node --env-file-if-exists=.env payments/gate.ts",
+    "xpub:check": "node payments/check-xpub.ts",
     "db:migrate:local": "node scripts/wrangler.ts d1 execute channelscope-db --local --file=schema.sql -c worker/wrangler.toml",
     "data:collect": "node scraper/persist.ts",
     "data:collect:remote": "node scraper/persist.ts --remote",
