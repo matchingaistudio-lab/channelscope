@@ -1,10 +1,11 @@
-# ChannelScope — اليوم 1 حتى اليوم 6
+# ChannelScope — اليوم 1 حتى اليوم 7
 
 - **اليوم 1 (مكتمل):** بوابة البيانات Fail-Closed + بوابة الدفع watch-only.
 - **اليوم 2–3 (مكتمل):** قاعدة بيانات D1 (`schema.sql`) + حفظ نتائج scraper محليًا عبر Wrangler + بوت تيليجرام (Worker) + Media Kit مجاني بعلامة مائية.
 - **اليوم 4 (مكتمل، مُختبر محليًا):** مراقب إيداعات USDT BEP20 عبر Worker Cron + دفتر أرصدة `BigInt` + تفعيل/تجديد Pro تلقائيًا + تذكير قبل يومين من الانتهاء + إزالة العلامة المائية من `/kit` للقنوات المرتبطة بـ Pro نشط.
 - **اليوم 5 (مُطلق فعليًا):** مولّد موقع ثابت عربي RTL في `site/` (رئيسية + صفحات قنوات بقاعدة `noindex` حتى 7 لقطات + `sitemap.xml`/`robots.txt`) + ناشر منشور الترتيب لأفضل 5 قنوات مع `--dry-run` + Workflow أتمتة GitHub Actions (سحب ← D1 ← توليد ← Cloudflare Pages ← منشور الترتيب). الموقع منشور على Cloudflare Pages مع **مرآة مجانية على Worker** (`https://channelscope.matchingai-studio.workers.dev/`) لأن `pages.dev` محجوب على بعض الشبكات المحلية.
 - **اليوم 6 (تجربة 10 أيام — جمع اهتمام فقط، بدون دفع):** صفحتا هبوط `/ads/` (سوق الإعلانات الموثّق للمعلنين) و`/monetize/` (اشتراكات USDT لأصحاب القنوات) + تتبّع أحداث مجهول بدون PII عبر `POST /api/event` + مسارات بوت لجمع الطلبات وتوثيق ملكية القناة بكود منشور عبر `t.me/s` + تقرير قرار آلي `scripts/validation-report.ts`.
+- **اليوم 7 (حلقات النمو — كود فقط وبدون تواصل يدوي):** وضع Inline في البوت (`@ChannelScopeeBot <اسم القناة>` داخل المجموعات) + وسم «ملكية موثّقة» تلقائيًا بعد توثيق الملكية + CTAs للمشاركة في صفحات Media Kit + SEO لكل قناة (عناوين/أوصاف/JSON-LD) + ملف مفتاح IndexNow وإرسال تلقائي لـ sitemap + منشور تعريف مثبّت اختياري لقناة الترتيب + مزامنة ملف البوت عبر Bot API.
 
 القواعد الصارمة في [`AGENTS.md`](./AGENTS.md). المتطلبات: **Node.js >= 24** و npm. (Node 24 يشغّل TypeScript مباشرةً بدون build step.)
 
@@ -211,7 +212,7 @@ node scripts/wrangler.ts d1 execute channelscope-db --local --command="SELECT us
 ### و) أوامر مساعدة
 
 ```powershell
-npm test                # 64 اختبارًا: البوابتان، schema.sql، البوت، Media Kit، المراقب/Pro، الموقع/الترتيب، وتقرير التحقق
+npm test                # 71 اختبارًا: البوابتان، schema.sql، البوت، Media Kit، المراقب/Pro، الموقع/الترتيب، تقرير التحقق، وحلقات النمو
 npm run typecheck       # TypeScript صارم لكل الملفات
 npm run worker:dry-run  # بناء Worker والتحقق من الحجم والـ bindings وcron بدون نشر
 npm run gate:data       # بوابة البيانات (Day 1)
@@ -222,6 +223,9 @@ npm run site:preview    # معاينة الموقع محليًا على http://1
 npm run leaderboard:dry-run    # طباعة منشور الترتيب بدون إرسال (Day 5)
 npm run leaderboard:publish    # إرسال منشور الترتيب (يحتاج توكن وقناة الترتيب)
 npm run validation:report      # تقرير تجربة الـ10 أيام (Day 6)
+npm run indexnow               # إرسال sitemap إلى IndexNow بعد النشر (Day 7)
+npm run ranking:intro          # منشور تعريف قناة الترتيب + تثبيته (--dry-run للمعاينة)
+npm run bot:profile            # مزامنة وصف البوت وقائمة الأوامر عبر Bot API (--dry-run للمعاينة)
 ```
 
 لإعادة تعيين قاعدة D1 المحلية بالكامل: أوقف `worker:dev` ثم احذف المجلد `worker/.wrangler` وأعد `npm run db:migrate:local` و`npm run data:collect`.
@@ -250,6 +254,11 @@ npm run validation:report      # تقرير تجربة الـ10 أيام (Day 6)
 - `sitemap.xml`: يشمل الرئيسية و`/ads/` و`/monetize/` + صفحات القنوات المؤهلة للفهرسة فقط (7 لقطات PASS أو أكثر).
 - `robots.txt`: يوجّه الزواحف إلى `sitemap.xml` ويتحدث تلقائيًا حسب `SITE_BASE_URL`.
 - `404.html` و`assets/style.css` و`assets/track.js` و`_headers` (ترويسات أمان + CSP).
+
+**إضافات اليوم 7 (داخل المولّد نفسه):**
+- كل صفحة قناة تحمل عنوانًا ووصفًا خاصين بها + بيانات منظمة JSON-LD (`ProfilePage` + `Organization`) مع تهريب آمن للعناوين، والرئيسية تحمل `WebSite`، وصفحتا `/ads/` و`/monetize/` تحملان `Service`.
+- وسم «✅ ملكية القناة موثّقة» يظهر تلقائيًا في صفحة القناة والرئيسية و Media Kit وبطاقة البوت فقط عند وجود طلب `claim` بحالة `verified` في `validation_leads` (طلب معلّق لا يُظهر الوسم).
+- ملف التحقق من IndexNow `channelscope2026indexnow.txt` يُولَّد في جذر الموقع ويُقدَّم عبر Pages ومرآة Worker (قائمة مسارات المرآة تشمل الملف).
 
 قواعد إضافية: القنوات التي عليها `opted_out_at` تُستبعد كليًا من الصفحات والترتيب وsitemap؛ كل العناوين تُهرَّب من HTML/XML؛ القيم الناقصة تظهر «—» ولا تُختلق أرقام؛ وأي فشل في القراءة أو الإعداد يخرج بكود غير صفري دون استبدال `site/dist` القديم (Fail-Closed).
 
@@ -315,7 +324,9 @@ Remove-Item Env:TELEGRAM_BOT_TOKEN, Env:TELEGRAM_LEADERBOARD_CHAT_ID, Env:TELEGR
 3. `node scraper/persist.ts --remote` — بوابة البيانات Fail-Closed: عند `VERDICT: FAIL` يخرج السكربت غير صفري وتتوقف بقية الخطوات (لا حفظ ولا نشر ولا منشور).
 4. `node site/build.ts --remote --out site/dist` — توليد الموقع من remote D1.
 5. `node scripts/wrangler.ts pages deploy site/dist --project-name "$CLOUDFLARE_PAGES_PROJECT" --branch main` — النشر على Cloudflare Pages.
-6. `node site/leaderboard.ts --remote --period ...` — إرسال منشور الترتيب إلى قناة الترتيب عبر Telegram Bot API.
+6. `node site/leaderboard.ts --remote --period ...` — إرسال منشور الترتيب إلى قناة الترتيب عبر Telegram Bot API. الجدولة اليومية 06:00 UTC (الأحد–الخميس والسبت `daily`، والجمعة `weekly`).
+7. `node scripts/indexnow.ts --sitemap site/dist/sitemap.xml` — إرسال روابط sitemap المؤهلة فقط إلى IndexNow بعد نجاح النشر.
+8. خطوتان اختياريتان عبر `workflow_dispatch`: `pin_intro` لإرسال وتثبيت منشور تعريف القناة، و`sync_profile` لمزامنة وصف البوت وأوامره. أي فشل في خطوة أساسية يمنع ما بعدها.
 
 **إعداد الإنتاج لمرة واحدة (تم بالفعل في هذا المستودع؛ للتوثيق):**
 
@@ -412,6 +423,34 @@ npm run gate:payments
   ```
 - استخدم **xpub فقط** (Watch-only) بمستوى الحساب `m/44'/60'/0'` (depth 3) أو مستوى السلسلة الخارجية `m/44'/60'/0'/0` (depth 4) من محفظة تملكها. يُرفض master xpub وأي `xprv`/`tprv`/`ypub`/`zpub`.
 
+## 10) حلقات النمو (اليوم 7) — كود فقط بصفر تكلفة
+
+الهدف: أن يكتشف المستخدمون الأداة ويجرّبوها دون أي تواصل يدوي أو إعلانات مدفوعة. كل ما يلي يعمل تلقائيًا من الكود ومتاح للمعاينة المحلية:
+
+### أ) وضع Inline في البوت (`worker/src/inline.ts` + `worker/src/telegram.ts`)
+
+- داخل أي مجموعة/دردشة: `@ChannelScopeeBot اسم القناة` يعرض بطاقة القناة من **أحدث لقطة PASS** (المشتركون، متوسط المشاهدات، التفاعل، آخر تحديث) مع أزرار: «أعلن في هذه القناة» (`ads_<channel>`)، «سجّل قناتك» (`monetize_<channel>`)، «صفحة Media Kit»، و«وثّق الملكية» (`claim_<channel>`).
+- البحث يقبل اسم المستخدم أو جزءًا من العنوان (عربي/إنجليزي)، والاستعلام الفارغ يعرض أفضل القنوات العامة. القنوات المنسحبة (`opted_out_at`) والقنوات بلا لقطة PASS لا تظهر أبدًا، والاستعلام بلا نتيجة يعرض بطاقة تعريفية عامة بالأداة. الاستعلامات تُهرَّب من HTML ولا تُستدعى أي شبكة خارج D1.
+- **تفعيل إلزامي مرة واحدة من مالك البوت عبر BotFather:** `/setinline` ثم اختيار البوت (لا توجد دالة Bot API لتفعيل الوضع). لا يحتاج الـ Workflow أي إعداد إضافي.
+
+### ب) وسم التوثيق وCTAs المشاركة
+
+- بعد نجاح توثيق ملكية قناة عبر مسار `claim` (كود `CS-XXXXXX` يظهر في `t.me/s/<channel>`)، يظهر وسم «✅ ملكية موثّقة» تلقائيًا في صفحة القناة على الموقع، والرئيسية، وترتيب المنشور، و`/kit/<channel>`، وبطاقة البوت. لا يظهر لأي طلب معلّق/مرفوض.
+- صفحة `/kit/<channel>` المجانية تعرض أزرار «📣 أعلن في هذه القناة»، «💰 هذه قناتك؟ سجّلها»، «🔐 وثّق الملكية»، «🚀 أنشئ Media Kit لقناتك في 30 ثانية»، و«📤 شارك الصفحة» (رابط مشاركة تيليجرام جاهز). النسخة Pro تحتفظ بزر الإعلان والمشاركة فقط دون كلمة العلامة المائية.
+- رسالة `/start` تشرح الوضع Inline، وأوامر البوت صارت تشمل `start` و`link` و`cancel`.
+
+### ج) SEO + IndexNow
+
+- `site/build.ts` يولّد `channelscope2026indexnow.txt` (مفتاح تحقق عام وليس سرًا) في جذر الموقع؛ الثابت في `shared/indexnow.ts` ويُستخدم في المولّد والمرآة وسكربت الإرسال.
+- بعد نشر Pages يقرأ `scripts/indexnow.ts` ملف `site/dist/sitemap.xml` (الروابط المؤهلة فقط: الرئيسية + `/ads/` + `/monetize/` + صفحات القنوات ذات 7 لقطات PASS) ويرسله إلى `https://api.indexnow.org/indexnow`. يدعم `--dry-run` (يطبع الحمولة JSON دون شبكة) و`--sitemap` و`--key` و`--key-location` و`--endpoint`.
+- ملاحظة نشر: إن لم يُفعّل IndexNow تلقائيًا بعد أول تشغيل، تحقق من وصول `/<key>.txt` على عنوان `SITE_BASE_URL` ثم أعد التشغيل يدويًا عبر `npm run indexnow`.
+
+### د) قناة الترتيب وملف البوت
+
+- `npm run ranking:intro -- --dry-run` يطبع منشور التعريف العربي (يشرح الأداة والوضع Inline والمسارين `/ads/` و`/monetize/` مع أزرار)؛ بدون `--dry-run` يرسله إلى `TELEGRAM_LEADERBOARD_CHAT_ID` ويثبّته عبر `pinChatMessage` (يتطلب أن يكون البوت مشرفًا في القناة). متاح أيضًا من الـ Workflow بخيار `pin_intro`.
+- `npm run bot:profile -- --dry-run` يطبع خطة تحديث ملف البوت (`setMyName`, `setMyShortDescription`, `setMyDescription`, `setMyCommands`)؛ بدون `--dry-run` يطبّقها عبر Bot API باستخدام `TELEGRAM_BOT_TOKEN` (التوكن لا يظهر في الأخطاء). متاح من الـ Workflow بخيار `sync_profile`.
+- للاختبار محليًا دون تيليجرام الحقيقي: شغّل `npm run dev:telegram-mock` واضبط `TELEGRAM_BOT_TOKEN="TEST_TOKEN"` و`TELEGRAM_API_BASE="http://127.0.0.1:8788"` ثم نفّذ `npm run bot:profile` أو `npm run ranking:intro -- --chat-id @test_rank`. الاختبارات الآلية في `tests/growth.test.ts` (7 اختبارات: Inline، الوسم وCTAs، SEO/JSON-LD/IndexNow، سكربت IndexNow وCLI، ملف البوت، منشور التعريف والتثبيت، ومرآة Worker للمفتاح وWebhook).
+
 ## ملاحظات أمنية
 
 - لا يوجد في الكود أي Seed/Mnemonic/Private Key؛ الاشتقاق watch-only من `xpub` فقط، والسكربت يرفض `xprv` و`tprv` و`ypub/zpub` و`xpub` بمستوى master.
@@ -423,4 +462,6 @@ npm run gate:payments
 - مولّد الموقع يقرأ فقط ولا يكتب في D1؛ يتحقق من صيغة `username` ويهرب كل العناوين من HTML/XML، ولا يولّد صفحات للقنوات المنسحبة أو غير ذات اللقطات. ملف `site/dist` مستبعد من Git.
 - منشور الترتيب لا يُرسل شيئًا في وضع `--dry-run`، ولا يتصل بالشبكة قبل التحقق من وجود التوكن ومعرّف القناة؛ رسائل الأخطاء لا تحتوي التوكن.
 - الـ Workflow يستخدم فقط أسرار GitHub (`CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_LEADERBOARD_CHAT_ID`) ولا يخزّن أي مفاتيح في المستودع.
+- وضع Inline لا يقرأ إلا D1 المحلية عبر استعلامات مُعاملة (Prepared statements مع ESCAPE) ولا يستدعي شبكة؛ أي فشل قراءة يعيد بطاقة تعريفية عامة فقط دون اختلاق أرقام. نصوص القنوات تُهرَّب قبل إرسالها كـ HTML إلى تيليجرام.
+- مفتاح IndexNow (`channelscope2026indexnow`) رمز تحقق عام وليس سرًا؛ لا يتضمن السكربتات أي توكن في مخرجاتها، وأخطاء Bot API تُنقّح لتحذف التوكن.
 - الحالة الإنتاجية وتفعيل Pro موضحان في القسم 9. لا تُستخدم أبدًا عناوين xpub التجريبي لأموال حقيقية؛ وإزالة `BEP20_XPUB` تعيد إخفاء زر Pro تلقائيًا (Fail-Closed).

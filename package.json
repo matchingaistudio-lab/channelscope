@@ -19,11 +19,14 @@
     "leaderboard:dry-run": "node --env-file-if-exists=.env site/leaderboard.ts --dry-run",
     "leaderboard:publish": "node --env-file-if-exists=.env site/leaderboard.ts",
     "validation:report": "node --env-file-if-exists=.env scripts/validation-report.ts",
+    "indexnow": "node scripts/indexnow.ts",
+    "ranking:intro": "node scripts/ranking-intro.ts",
+    "bot:profile": "node scripts/telegram-profile.ts",
     "worker:dev": "node scripts/wrangler.ts dev -c worker/wrangler.toml --port 8787 --test-scheduled",
     "worker:dry-run": "node scripts/wrangler.ts deploy --dry-run --outdir dist -c worker/wrangler.toml",
     "dev:telegram-mock": "node scripts/mock-telegram.ts",
     "dev:bsc-mock": "node scripts/mock-bsc.ts",
-    "test": "node --test scraper/parse.test.ts payments/gate.test.ts tests/schema.test.ts tests/worker.test.ts tests/monitor.test.ts tests/site.test.ts tests/validation.test.ts",
+    "test": "node --test scraper/parse.test.ts payments/gate.test.ts tests/schema.test.ts tests/worker.test.ts tests/monitor.test.ts tests/site.test.ts tests/validation.test.ts tests/growth.test.ts",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

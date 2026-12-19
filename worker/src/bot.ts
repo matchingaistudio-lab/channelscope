@@ -2,6 +2,7 @@ import type { D1DatabaseLike } from "../../shared/d1.ts";
 import { normalizeChannelUsername, parseChannelPage, type ParsedChannel } from "../../scraper/parse.ts";
 import type { Env } from "./env.ts";
 import { escapeHtml, formatCount, formatUtcTimestamp } from "./html.ts";
+import { handleInlineQuery } from "./inline.ts";
 import { isUserPro } from "./ledger.ts";
 import {
   getLatestChannelSnapshot,
@@ -21,7 +22,7 @@ import {
   startClaimFlow,
   startMonetizeFlow,
 } from "./validation-bot.ts";
-import { clearValidationSession, recordValidationEvent } from "./validation.ts";
+import { clearValidationSession, isChannelVerified, recordValidationEvent } from "./validation.ts";
 import type {
   SendMessagePayload,
   TelegramCallbackQuery,
@@ -55,7 +56,8 @@ export const START_MESSAGE =
   "اختر ما يناسبك:\n" +
   "• 📣 <b>معلن؟</b> اطلب حجز إعلان في أفضل قنوات الكريبتو العربية.\n" +
   "• 💰 <b>صاحب قناة؟</b> سجّل قناتك لتحويلها إلى دخل شهري بالـUSDT.\n" +
-  "• 🔎 أو أرسل لي معرف قناة عامة (مثل <code>@channel</code>) لأعرض بطاقة أدائها ورابط Media Kit.\n\n" +
+  "• 🔎 أو أرسل لي معرف قناة عامة (مثل <code>@channel</code>) لأعرض بطاقة أدائها ورابط Media Kit.\n" +
+  "• 🧩 <b>داخل المجموعات:</b> اكتب <code>@ChannelScopeeBot اسم القناة</code> (وضع Inline) لعرض بطاقتها ومشاركتها.\n\n" +
   "💎 بعد الاشتراك في Pro استخدم <code>/link @channel</code> لعرض Media Kit بدون علامة مائية.\n\n" +
   `📊 تابع ترتيب أفضل قنوات الكريبتو العربية: <a href="${RANKING_CHANNEL_URL}">قناة ChannelScope Ranking</a>\n\n` +
   "🔒 أقرأ الصفحات العامة فقط (<code>t.me/s</code>) ولا أحتفظ بمحتوى الرسائل.";
@@ -147,11 +149,27 @@ async function fetchPublicChannel(username: string, fetchImpl: typeof fetch): Pr
   return { kind: "fetch_error", message: lastError };
 }
 
+export interface ChannelCardOptions {
+  verified?: boolean;
+  /** Bot base URL (https://t.me/<bot>) used for growth deep links inside the card. */
+  botBase?: string;
+}
+
+function botBaseUrl(env: Env): string {
+  return (env.TELEGRAM_BOT_URL?.trim() || "https://t.me/ChannelScopeeBot").replace(/\/+$/, "");
+}
+
+function botStartUrl(botBase: string, payload: string): string {
+  const separator = botBase.includes("?") ? "&" : "?";
+  return `${botBase}${separator}start=${encodeURIComponent(payload)}`;
+}
+
 export function formatChannelCard(
   data: ChannelSnapshotData,
   kitUrl: string,
   source: "live" | "cache",
   pro = false,
+  options: ChannelCardOptions = {},
 ): string {
   const { snapshot, stats } = data;
 
@@ -187,6 +205,18 @@ export function formatChannelCard(
       ? `🔗 <a href="${escapeHtml(kitUrl)}">صفحة Media Kit (بدون علامة مائية — Pro)</a>`
       : `🔗 <a href="${escapeHtml(kitUrl)}">صفحة Media Kit المجانية (بعلامة مائية)</a>`,
   );
+
+  if (options.verified) {
+    lines.push("✅ <b>ملكية موثّقة:</b> تم التحقق من ملكية هذه القناة عبر ChannelScope.");
+  }
+
+  if (options.botBase) {
+    const username = data.channel.username;
+    lines.push(
+      `📣 <a href="${escapeHtml(botStartUrl(options.botBase, `ads_${username}`))}">أعلن في هذه القناة</a> · ` +
+        `💰 <a href="${escapeHtml(botStartUrl(options.botBase, `monetize_${username}`))}">هذه قناتك؟ سجّلها</a>`,
+    );
+  }
 
   return lines.join("\n");
 }
@@ -325,12 +355,20 @@ async function handleChannelRequest(
     pro = false;
   }
 
+  let verified = false;
+  try {
+    verified = await isChannelVerified(deps.db, username);
+  } catch (error) {
+    console.error("D1 verified lookup failed in channel card:", errorMessage(error));
+    verified = false;
+  }
+
   const kitUrl = `${baseUrl}/kit/${username}`;
   const shareUrl = `https://t.me/share/url?url=${encodeURIComponent(kitUrl)}&text=${encodeURIComponent(`Media Kit قناة ${data.snapshot.title} على ChannelScope`)}`;
   const proAvailable = Boolean(deps.env.BEP20_XPUB?.trim());
   await deps.telegram.sendMessage({
     chat_id: chatId,
-    text: formatChannelCard(data, kitUrl, source, pro),
+    text: formatChannelCard(data, kitUrl, source, pro, { verified, botBase: botBaseUrl(deps.env) }),
     parse_mode: "HTML",
     ...(proAvailable ? { reply_markup: upgradeKeyboard(kitUrl, shareUrl) } : {}),
   });
@@ -563,6 +601,11 @@ async function handleUpgradeCallback(callback: TelegramCallbackQuery, deps: BotD
 
 export async function processTelegramUpdate(update: TelegramUpdate, deps: BotDeps): Promise<void> {
   const now = (deps.now ?? (() => new Date()))();
+
+  if (update.inline_query) {
+    await handleInlineQuery(update.inline_query, deps);
+    return;
+  }
 
   if (update.message) {
     await handleMessage(update.message, deps, now);

@@ -1,14 +1,16 @@
 name: Collect and Publish
 
-# Day 5 automated discovery pipeline:
-#   Fail-Closed data gate -> remote D1 persist -> static site build ->
-#   Cloudflare Pages deploy -> leaderboard post to Telegram.
-# All steps fail closed: if collection/gate fails, nothing is deployed or posted.
+# Day 5-7 automated discovery + growth pipeline:
+#   Fail-Closed data gate -> remote D1 persist -> static site build (SEO + IndexNow key file) ->
+#   Cloudflare Pages deploy -> leaderboard post to Telegram -> IndexNow ping.
+# Core steps fail closed: if collection/gate/build/deploy fails, nothing is posted or pinged.
 
 on:
   schedule:
-    # Daily at 06:00 UTC (09:00 KSA).
-    - cron: "0 6 * * *"
+    # Daily at 06:00 UTC (09:00 KSA), Sunday-Thursday and Saturday.
+    - cron: "0 6 * * 0-4,6"
+    # Weekly recap every Friday at 06:00 UTC.
+    - cron: "0 6 * * 5"
   workflow_dispatch:
     inputs:
       period:
@@ -19,6 +21,16 @@ on:
         options:
           - daily
           - weekly
+      pin_intro:
+        description: "Send and pin the ranking-channel intro post (one-time setup)"
+        required: false
+        default: false
+        type: boolean
+      sync_profile:
+        description: "Sync the Telegram bot profile, description and command menu"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -64,8 +76,8 @@ jobs:
       - name: Collect channels (Fail-Closed gate) and persist to D1
         run: node scraper/persist.ts --remote --db "$D1_DATABASE_NAME" --delay-ms 400
 
-      - name: Generate static site (home, channel pages, sitemap, robots)
-        run: node site/build.ts --remote --db "$D1_DATABASE_NAME" --out site/dist
+      - name: Generate static site (home, channel pages, sitemap, robots, IndexNow key)
+        run: node site/build.ts --remote --db "$D1_DATABASE_NAME" --out site/dist --site-base-url "$SITE_BASE_URL" --bot-url "$TELEGRAM_BOT_URL"
 
       - name: Deploy static site to Cloudflare Pages
         run: node scripts/wrangler.ts pages deploy site/dist --project-name "$CLOUDFLARE_PAGES_PROJECT" --branch main
@@ -74,5 +86,21 @@ jobs:
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_LEADERBOARD_CHAT_ID: ${{ secrets.TELEGRAM_LEADERBOARD_CHAT_ID }}
-          LEADERBOARD_PERIOD: ${{ github.event.inputs.period || 'daily' }}
+          LEADERBOARD_PERIOD: ${{ github.event.inputs.period || (github.event.schedule == '0 6 * * 5' && 'weekly' || 'daily') }}
         run: node site/leaderboard.ts --remote --db "$D1_DATABASE_NAME" --period "$LEADERBOARD_PERIOD"
+
+      - name: Ping IndexNow with eligible sitemap URLs
+        run: node scripts/indexnow.ts --sitemap site/dist/sitemap.xml
+
+      - name: Send and pin ranking-channel intro post (manual one-time)
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.pin_intro }}
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_LEADERBOARD_CHAT_ID: ${{ secrets.TELEGRAM_LEADERBOARD_CHAT_ID }}
+        run: node scripts/ranking-intro.ts --site-base-url "$SITE_BASE_URL" --bot-url "$TELEGRAM_BOT_URL"
+
+      - name: Sync Telegram bot profile and commands (manual)
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.sync_profile }}
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+        run: node scripts/telegram-profile.ts

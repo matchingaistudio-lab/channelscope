@@ -88,7 +88,7 @@ export function buildLeaderboardPost(data: SiteData, options: LeaderboardPostOpt
   for (const channel of channels) {
     const claimUrl = `${botBase}${botQuerySeparator}start=ch_${encodeURIComponent(channel.username)}`;
     lines.push(
-      `${channel.rank}. <b>${escapeHtml(channel.title)}</b> — @${escapeHtml(channel.username)}`,
+      `${channel.rank}. <b>${escapeHtml(channel.title)}</b>${channel.verified ? " ✅" : ""} — @${escapeHtml(channel.username)}`,
       `   👥 المشتركون: ${escapeHtml(displayCount(channel.subscribers))} · 👀 متوسط المشاهدات: ${escapeHtml(displayCount(channel.stats.avgViews))}`,
       `   📈 النمو: ${escapeHtml(formatRate(channel.growthRate, true))} · 💬 التفاعل: ${escapeHtml(formatRate(channel.engagementRate))}`,
       `   🔗 <a href="${escapeHtml(`${options.siteBaseUrl}/c/${channel.username}/`)}">صفحة القناة</a> · <a href="${escapeHtml(claimUrl)}">هل هي قناتك؟ أنشئ Media Kit</a>`,

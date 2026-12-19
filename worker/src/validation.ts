@@ -310,6 +310,23 @@ export async function getTopChannelOptions(db: D1DatabaseLike, limit = 6): Promi
   return options;
 }
 
+export async function isChannelVerified(db: D1DatabaseLike, username: string): Promise<boolean> {
+  const normalized = username.trim().toLowerCase();
+  if (!normalized) return false;
+  const row = await db
+    .prepare(
+      `SELECT 1 AS ok
+       FROM validation_leads
+       WHERE lead_type = 'claim'
+         AND status = 'verified'
+         AND lower(channel_username) = ?
+       LIMIT 1`,
+    )
+    .bind(normalized)
+    .first<{ ok: number }>();
+  return Boolean(row);
+}
+
 export async function getTrackedChannelSubscribers(
   db: D1DatabaseLike,
   username: string,

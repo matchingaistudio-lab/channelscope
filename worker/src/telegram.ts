@@ -1,5 +1,5 @@
 /**
- * Minimal Telegram Bot API client (sendMessage + answerCallbackQuery only).
+ * Minimal Telegram Bot API client (sendMessage, answerCallbackQuery, answerInlineQuery).
  * The bot token is never included in error messages or logs.
  */
 
@@ -31,10 +31,18 @@ export interface TelegramCallbackQuery {
   message?: TelegramMessage;
 }
 
+export interface TelegramInlineQuery {
+  id: string;
+  from: TelegramUser;
+  query?: string;
+  offset?: string;
+}
+
 export interface TelegramUpdate {
   update_id: number;
   message?: TelegramMessage;
   callback_query?: TelegramCallbackQuery;
+  inline_query?: TelegramInlineQuery;
 }
 
 export interface InlineKeyboardButton {
@@ -59,9 +67,34 @@ export interface AnswerCallbackQueryPayload {
   show_alert?: boolean;
 }
 
+export interface InlineQueryResultArticle {
+  type: "article";
+  id: string;
+  title: string;
+  description?: string;
+  input_message_content: {
+    message_text: string;
+    parse_mode?: "HTML";
+    disable_web_page_preview?: boolean;
+  };
+  reply_markup?: {
+    inline_keyboard: InlineKeyboardButton[][];
+  };
+}
+
+export interface AnswerInlineQueryPayload {
+  inline_query_id: string;
+  results: InlineQueryResultArticle[];
+  cache_time?: number;
+  is_personal?: boolean;
+  switch_pm_text?: string;
+  switch_pm_parameter?: string;
+}
+
 export interface TelegramSender {
   sendMessage(payload: SendMessagePayload): Promise<void>;
   answerCallbackQuery(payload: AnswerCallbackQueryPayload): Promise<void>;
+  answerInlineQuery(payload: AnswerInlineQueryPayload): Promise<void>;
 }
 
 export interface TelegramSenderOptions {
@@ -123,6 +156,9 @@ export function createTelegramSender(options: TelegramSenderOptions): TelegramSe
     },
     async answerCallbackQuery(payload: AnswerCallbackQueryPayload): Promise<void> {
       await callApi("answerCallbackQuery", payload as unknown as Record<string, unknown>);
+    },
+    async answerInlineQuery(payload: AnswerInlineQueryPayload): Promise<void> {
+      await callApi("answerInlineQuery", payload as unknown as Record<string, unknown>);
     },
   };
 }

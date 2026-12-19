@@ -155,6 +155,18 @@ td.empty { text-align: center; color: var(--muted); padding: 24px 8px; }
 .hero-channel { display: grid; gap: 18px; }
 .channel-handle { color: #c9d4e8; direction: ltr; display: inline-block; unicode-bidi: embed; margin: 0; }
 .hero-meta { color: #aebbd3; font-size: 13px; margin: 8px 0 0; }
+.verified-badge {
+  display: inline-block;
+  margin: 8px 0 0;
+  background: #e7f7ee;
+  color: #0d5c35;
+  border: 1px solid #a7dfbe;
+  border-radius: 999px;
+  padding: 4px 12px;
+  font-size: 12.5px;
+  font-weight: 800;
+}
+.verified-mark { color: #16935a; margin-inline-start: 4px; font-size: 12px; }
 .index-note {
   display: inline-block;
   margin: 10px 0 0;

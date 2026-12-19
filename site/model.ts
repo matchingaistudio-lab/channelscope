@@ -50,6 +50,11 @@ export const SITE_SQL = {
      FROM posts p
      JOIN latest_snapshots ls ON ls.id = p.snapshot_id AND ls.rn = 1
      ORDER BY p.snapshot_id ASC, (p.posted_at IS NULL) ASC, p.posted_at DESC, p.id DESC`,
+  verifiedChannels: `SELECT DISTINCT lower(channel_username) AS username
+     FROM validation_leads
+     WHERE lead_type = 'claim'
+       AND status = 'verified'
+       AND channel_username IS NOT NULL`,
 } as const;
 
 export interface SitePost {
@@ -89,6 +94,8 @@ export interface SiteChannel {
   title: string;
   snapshotCount: number;
   indexable: boolean;
+  /** True when an automated ownership claim has been verified for this channel. */
+  verified: boolean;
   latestSnapshot: SiteSnapshot;
   stats: SiteStats;
   posts: SitePost[];
@@ -221,6 +228,13 @@ export async function loadSiteDataFromExecutor(executor: SqlExecutor, now: Date 
   const channelRows = await executor(SITE_SQL.channels);
   const snapshotRows = await executor(SITE_SQL.snapshots);
   const postRows = await executor(SITE_SQL.posts);
+  const verifiedRows = await executor(SITE_SQL.verifiedChannels);
+
+  const verifiedUsernames = new Set<string>();
+  for (const row of verifiedRows) {
+    const verifiedUsername = asStringOrNull(row.username)?.trim().toLowerCase();
+    if (verifiedUsername) verifiedUsernames.add(verifiedUsername);
+  }
 
   const snapshotsByChannel = new Map<number, SiteSnapshot[]>();
   for (const row of snapshotRows) {
@@ -331,6 +345,7 @@ export async function loadSiteDataFromExecutor(executor: SqlExecutor, now: Date 
       title,
       snapshotCount: snapshots.length,
       indexable: snapshots.length >= INDEXABLE_MIN_SNAPSHOTS,
+      verified: verifiedUsernames.has(username.toLowerCase()),
       latestSnapshot: latest,
       stats,
       posts: (postsBySnapshot.get(latest.id) ?? []).slice(0, 10),

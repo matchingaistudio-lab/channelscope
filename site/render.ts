@@ -1,4 +1,5 @@
 import { escapeHtml, formatCount, formatUtcTimestamp } from "../worker/src/html.ts";
+import { INDEXNOW_KEY, INDEXNOW_KEY_FILE } from "../shared/indexnow.ts";
 import {
   HOME_LEADERBOARD_LIMIT,
   INDEXABLE_MIN_SNAPSHOTS,
@@ -30,6 +31,8 @@ interface LayoutInput extends SiteRenderOptions {
   updatedAt: string;
   body: string;
   trackEvent?: string | null;
+  /** Optional schema.org structured data (JSON-LD) embedded in the page head. */
+  jsonLd?: Record<string, unknown> | null;
 }
 
 export function escapeXml(value: string): string {
@@ -39,6 +42,16 @@ export function escapeXml(value: string): string {
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;")
     .replace(/'/g, "&apos;");
+}
+
+/** Serializes JSON-LD safely for embedding inside an HTML <script> element. */
+export function escapeJsonLd(value: unknown): string {
+  return JSON.stringify(value)
+    .replace(/</g, "\\u003c")
+    .replace(/>/g, "\\u003e")
+    .replace(/&/g, "\\u0026")
+    .replace(/\u2028/g, "\\u2028")
+    .replace(/\u2029/g, "\\u2029");
 }
 
 export function botDeepLink(botUrl: string, payload: string): string {
@@ -82,6 +95,9 @@ function renderLayout(input: LayoutInput): string {
     ? `\n<link rel="canonical" href="${escapeHtml(input.canonicalUrl)}" />`
     : "";
   const ogUrl = input.canonicalUrl ?? input.baseUrl;
+  const jsonLdTag = input.jsonLd
+    ? `\n<script type="application/ld+json">${escapeJsonLd(input.jsonLd)}</script>`
+    : "";
   const scriptTag = `<script src="/assets/track.js" defer${
     input.trackEvent ? ` data-event="${escapeHtml(input.trackEvent)}"` : ""
   }></script>`;
@@ -99,7 +115,7 @@ function renderLayout(input: LayoutInput): string {
 <meta property="og:description" content="${escapeHtml(input.description)}" />
 <meta property="og:url" content="${escapeHtml(ogUrl)}" />
 <meta name="twitter:card" content="summary" />${canonical}
-<link rel="stylesheet" href="/assets/style.css" />
+<link rel="stylesheet" href="/assets/style.css" />${jsonLdTag}
 </head>
 <body>
 <div class="site-shell">
@@ -153,7 +169,9 @@ function renderLeaderboardRows(ranked: RankedChannel[]): string {
     .map((channel) => {
       return `<tr>
           <td class="num rank">${channel.rank}</td>
-          <td><a class="channel-link" href="${escapeHtml(channelPath(channel))}"><strong>${escapeHtml(channel.title)}</strong><span dir="ltr">@${escapeHtml(channel.username)}</span></a></td>
+          <td><a class="channel-link" href="${escapeHtml(channelPath(channel))}"><strong>${escapeHtml(channel.title)}${
+            channel.verified ? ` <span class="verified-mark" title="ملكية موثّقة">✅</span>` : ""
+          }</strong><span dir="ltr">@${escapeHtml(channel.username)}</span></a></td>
           <td dir="ltr" class="num">${escapeHtml(displayCount(channel.subscribers))}</td>
           <td dir="ltr" class="num">${escapeHtml(displayCount(channel.stats.avgViews))}</td>
           <td dir="ltr" class="num">${escapeHtml(formatRate(channel.engagementRate))}</td>
@@ -257,6 +275,15 @@ ${renderLeaderboardRows(leaderboard)}
     updatedAt: data.generatedAt,
     baseUrl: options.baseUrl,
     botUrl: options.botUrl,
+    jsonLd: {
+      "@context": "https://schema.org",
+      "@type": "WebSite",
+      name: "ChannelScope",
+      alternateName: "ChannelScope — Media Kit لقنوات الكريبتو العربية",
+      url: `${options.baseUrl}/`,
+      inLanguage: "ar",
+      description,
+    },
     body,
   });
 }
@@ -292,6 +319,9 @@ export function renderChannelPage(channel: SiteChannel, data: SiteData, options:
   const indexNote = channel.indexable
     ? ""
     : `\n        <p class="index-note">🔒 صفحة قيد التجميع: غير مفهرسة في محركات البحث حتى تبلغ ${INDEXABLE_MIN_SNAPSHOTS} لقطات (الحالية: ${formatCount(channel.snapshotCount)}).</p>`;
+  const verifiedBadge = channel.verified
+    ? `\n        <p class="verified-badge">✅ ملكية القناة موثّقة عبر ChannelScope</p>`
+    : "";
   const channelCanonicalUrl = channelUrl(options.baseUrl, channel);
   const channelBotStartUrl = botDeepLink(options.botUrl, `ch_${channel.username}`);
   const adsBotStartUrl = botDeepLink(options.botUrl, `ads_${channel.username}`);
@@ -308,7 +338,7 @@ export function renderChannelPage(channel: SiteChannel, data: SiteData, options:
       <div>
         <span class="eyebrow">Media Kit عام · ChannelScope</span>
         <h1>${title}</h1>
-        <p class="channel-handle">@${username}</p>
+        <p class="channel-handle">@${username}</p>${verifiedBadge}
         <p class="hero-meta">آخر تحديث للبيانات: ${escapeHtml(formatUtcTimestamp(channel.latestSnapshot.capturedAt))} · المصدر: t.me/s (عام) · اللقطات المحفوظة: ${formatCount(channel.snapshotCount)}</p>${indexNote}
         <div class="hero-actions channel-hero-actions">
           <a class="btn btn-gold" href="${escapeHtml(adsBotStartUrl)}" rel="noopener" data-cta="channel_ads_${username}">📣 أعلن في هذه القناة</a>
@@ -375,6 +405,24 @@ ${renderPostRows(channel)}
     updatedAt: data.generatedAt,
     baseUrl: options.baseUrl,
     botUrl: options.botUrl,
+    jsonLd: {
+      "@context": "https://schema.org",
+      "@type": "ProfilePage",
+      url: channelCanonicalUrl,
+      inLanguage: "ar",
+      dateModified: toIsoTimestamp(channel.latestSnapshot.capturedAt, data.generatedAt),
+      mainEntity: {
+        "@type": "Organization",
+        name: channel.title,
+        alternateName: `@${channel.username}`,
+        url: `https://t.me/${channel.username}`,
+      },
+      isPartOf: {
+        "@type": "WebSite",
+        name: "ChannelScope",
+        url: `${options.baseUrl}/`,
+      },
+    },
     body,
   });
 }
@@ -386,7 +434,7 @@ function renderAdsChannelCard(channel: SiteChannel, options: SiteRenderOptions):
   return `<article class="channel-card">
         <div class="channel-card-head">
           <h3>${escapeHtml(channel.title)}</h3>
-          <span class="handle" dir="ltr">@${username}</span>
+          <span class="handle" dir="ltr">@${username}${channel.verified ? " ✅" : ""}</span>
         </div>
         <div class="channel-metrics">
           <div><span>المشتركون</span><strong dir="ltr">${escapeHtml(displayCount(channel.subscribers))}</strong></div>
@@ -519,6 +567,16 @@ export function renderAdsPage(data: SiteData, options: SiteRenderOptions): strin
     baseUrl: options.baseUrl,
     botUrl: options.botUrl,
     trackEvent: "ads_view",
+    jsonLd: {
+      "@context": "https://schema.org",
+      "@type": "Service",
+      name: "حجز إعلان موثّق في قنوات الكريبتو العربية",
+      description,
+      url: `${options.baseUrl}/ads/`,
+      areaServed: "MENA",
+      inLanguage: "ar",
+      provider: { "@type": "Organization", name: "ChannelScope", url: `${options.baseUrl}/` },
+    },
     body,
   });
 }
@@ -648,6 +706,16 @@ export function renderMonetizePage(data: SiteData, options: SiteRenderOptions): 
     baseUrl: options.baseUrl,
     botUrl: options.botUrl,
     trackEvent: "monetize_view",
+    jsonLd: {
+      "@context": "https://schema.org",
+      "@type": "Service",
+      name: "اشتراك شهري مدفوع بالـUSDT لقنوات تيليجرام العربية",
+      description,
+      url: `${options.baseUrl}/monetize/`,
+      areaServed: "MENA",
+      inLanguage: "ar",
+      provider: { "@type": "Organization", name: "ChannelScope", url: `${options.baseUrl}/` },
+    },
     body,
   });
 }
@@ -742,6 +810,7 @@ export function generateSiteFiles(data: SiteData, options: SiteRenderOptions): M
   }
   files.set("sitemap.xml", renderSitemap(data, options.baseUrl));
   files.set("robots.txt", renderRobots(options.baseUrl));
+  files.set(INDEXNOW_KEY_FILE, INDEXNOW_KEY);
   files.set("404.html", renderNotFoundPage(options, data.generatedAt));
   files.set("assets/style.css", SITE_STYLESHEET);
   files.set("assets/track.js", SITE_TRACK_SCRIPT);

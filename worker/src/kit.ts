@@ -45,6 +45,8 @@ export interface MediaKitRenderOptions {
   botUrl?: string;
   /** Public URL of this Media Kit page, used for the one-click Telegram share link. */
   pageUrl?: string;
+  /** True when the channel has a verified ownership claim (shows the verified badge). */
+  verified?: boolean;
 }
 
 /**
@@ -54,7 +56,10 @@ export interface MediaKitRenderOptions {
  */
 export function renderMediaKitPage(data: ChannelSnapshotData, options: MediaKitRenderOptions = {}): string {
   const watermark = options.watermark !== false;
-  const botUrl = escapeHtml((options.botUrl?.trim() || "https://t.me/ChannelScopeeBot").replace(/\/+$/, ""));
+  const botBase = (options.botUrl?.trim() || "https://t.me/ChannelScopeeBot").replace(/\/+$/, "");
+  const botUrl = escapeHtml(botBase);
+  const botStartUrl = (payload: string): string =>
+    `${botBase}${botBase.includes("?") ? "&" : "?"}start=${encodeURIComponent(payload)}`;
   const pageUrlRaw = options.pageUrl?.trim() ?? "";
   const shareUrl = pageUrlRaw
     ? `https://t.me/share/url?url=${encodeURIComponent(pageUrlRaw)}&text=${encodeURIComponent(`Media Kit قناة ${data.snapshot.title} على ChannelScope`)}`
@@ -114,6 +119,78 @@ export function renderMediaKitPage(data: ChannelSnapshotData, options: MediaKitR
     font-size: 12.5px;
     margin-top: 6px;
   }
+`
+    : "";
+  const watermarkPrintCss = watermark ? "    .watermark-layer { opacity: 0.12; }\n" : "";
+  const watermarkLayerHtml = watermark
+    ? `\n  <div class="watermark-layer" aria-hidden="true">${watermarkSpans}</div>`
+    : "";
+  const freeBadge = watermark
+    ? `<div class="watermark-badge">💧 نسخة مجانية بعلامة مائية</div>`
+    : `<div class="pro-badge">✨ Pro</div>`;
+  const verifiedBadge = options.verified
+    ? `<div class="pro-badge verified-badge">✅ ملكية موثّقة</div>`
+    : "";
+  const badgeHtml = `<div class="badges">${freeBadge}${verifiedBadge}</div>`;
+  const footerText = watermark
+    ? "تم إنشاء هذه الصفحة تلقائيًا بواسطة ChannelScope — Media Kit مجاني."
+    : "تم إنشاء هذه الصفحة تلقائيًا بواسطة ChannelScope — Media Kit Pro.";
+  const shareButton = shareUrl
+    ? `<a class="growth-share" href="${escapeHtml(shareUrl)}" rel="noopener">📤 شارك الصفحة</a>`
+    : "";
+  const footerGrowth = watermark
+    ? `\n      <div class="watermark-line">💧 ${WATERMARK_TEXT} — البيانات تقديرية وقابلة للتغير وقد لا تشمل جميع المنشورات.</div>
+      <div class="growth-actions">
+        <a class="growth-cta" href="${escapeHtml(botStartUrl(`ads_${channel.username}`))}" rel="noopener">📣 أعلن في هذه القناة</a>
+        <a class="growth-share" href="${escapeHtml(botStartUrl(`monetize_${channel.username}`))}" rel="noopener">💰 هذه قناتك؟ سجّلها</a>
+        <a class="growth-share" href="${escapeHtml(botStartUrl(`claim_${channel.username}`))}" rel="noopener">🔐 وثّق الملكية</a>
+      </div>
+      <div class="growth-actions">
+        <a class="growth-cta" href="${botUrl}" rel="noopener">🚀 هل لديك قناة كريبتو؟ أنشئ Media Kit لقناتك في 30 ثانية</a>
+        ${shareButton}
+      </div>
+      <span class="growth-note">إزالة العلامة المائية متاحة عبر اشتراك Pro في البوت.</span>`
+    : `\n      <div class="growth-actions">
+        <a class="growth-share" href="${escapeHtml(botStartUrl(`ads_${channel.username}`))}" rel="noopener">📣 أعلن في هذه القناة</a>
+        ${shareButton}
+      </div>`;
+
+  return `<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta name="robots" content="noindex, nofollow" />
+<title>${pageTitle}</title>
+<style>
+  :root {
+    --navy: #0b1220;
+    --navy-2: #131e33;
+    --gold: #d8a326;
+    --ink: #162033;
+    --muted: #5b6780;
+    --line: #e3e8f2;
+    --bg: #f5f7fb;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: "Segoe UI", Tahoma, Arial, sans-serif;
+    background: var(--bg);
+    color: var(--ink);
+    line-height: 1.65;
+  }
+${watermarkCss}  .pro-badge {
+    background: #e7f7ee;
+    color: #0d5c35;
+    border: 1px solid #a7dfbe;
+    border-radius: 999px;
+    padding: 6px 14px;
+    font-size: 13px;
+    font-weight: 700;
+  }
+  .badges { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .verified-badge { background: #dff3ff; color: #0b4f7a; border-color: #9fd3f2; }
   .growth-actions {
     display: flex;
     flex-wrap: wrap;
@@ -149,62 +226,6 @@ export function renderMediaKitPage(data: ChannelSnapshotData, options: MediaKitR
     font-weight: 600;
     font-size: 12px;
     margin-top: 6px;
-  }
-`
-    : "";
-  const watermarkPrintCss = watermark ? "    .watermark-layer { opacity: 0.12; }\n" : "";
-  const watermarkLayerHtml = watermark
-    ? `\n  <div class="watermark-layer" aria-hidden="true">${watermarkSpans}</div>`
-    : "";
-  const badgeHtml = watermark
-    ? `<div class="watermark-badge">💧 نسخة مجانية بعلامة مائية</div>`
-    : `<div class="pro-badge">✨ Pro</div>`;
-  const footerText = watermark
-    ? "تم إنشاء هذه الصفحة تلقائيًا بواسطة ChannelScope — Media Kit مجاني."
-    : "تم إنشاء هذه الصفحة تلقائيًا بواسطة ChannelScope — Media Kit Pro.";
-  const footerWatermark = watermark
-    ? `\n      <div class="watermark-line">💧 ${WATERMARK_TEXT} — البيانات تقديرية وقابلة للتغير وقد لا تشمل جميع المنشورات.</div>
-      <div class="growth-actions">
-        <a class="growth-cta" href="${botUrl}" rel="noopener">🚀 هل لديك قناة كريبتو؟ أنشئ Media Kit لقناتك في 30 ثانية</a>${
-          shareUrl ? `\n        <a class="growth-share" href="${escapeHtml(shareUrl)}" rel="noopener">📤 شارك الصفحة</a>` : ""
-        }
-      </div>
-      <span class="growth-note">إزالة العلامة المائية متاحة عبر اشتراك Pro في البوت.</span>`
-    : "";
-
-  return `<!doctype html>
-<html lang="ar" dir="rtl">
-<head>
-<meta charset="utf-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1" />
-<meta name="robots" content="noindex, nofollow" />
-<title>${pageTitle}</title>
-<style>
-  :root {
-    --navy: #0b1220;
-    --navy-2: #131e33;
-    --gold: #d8a326;
-    --ink: #162033;
-    --muted: #5b6780;
-    --line: #e3e8f2;
-    --bg: #f5f7fb;
-  }
-  * { box-sizing: border-box; }
-  body {
-    margin: 0;
-    font-family: "Segoe UI", Tahoma, Arial, sans-serif;
-    background: var(--bg);
-    color: var(--ink);
-    line-height: 1.65;
-  }
-${watermarkCss}  .pro-badge {
-    background: #e7f7ee;
-    color: #0d5c35;
-    border: 1px solid #a7dfbe;
-    border-radius: 999px;
-    padding: 6px 14px;
-    font-size: 13px;
-    font-weight: 700;
   }
   .page {
     position: relative;
@@ -320,7 +341,7 @@ ${watermarkPrintCss}    .hero { box-shadow: none; }
     </section>
 
     <footer class="footer">
-      <div>${footerText}</div>${footerWatermark}
+      <div>${footerText}</div>${footerGrowth}
     </footer>
   </div>
 </body>

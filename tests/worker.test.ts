@@ -7,6 +7,7 @@ import { saveChannelSnapshot } from "../worker/src/repository.ts";
 import {
   createTelegramSender,
   type AnswerCallbackQueryPayload,
+  type AnswerInlineQueryPayload,
   type SendMessagePayload,
   type TelegramSender,
   type TelegramUpdate,
@@ -20,6 +21,7 @@ const TEST_SECRET = "test-webhook-secret";
 class FakeTelegram implements TelegramSender {
   messages: SendMessagePayload[] = [];
   answers: AnswerCallbackQueryPayload[] = [];
+  inlineAnswers: AnswerInlineQueryPayload[] = [];
 
   async sendMessage(payload: SendMessagePayload): Promise<void> {
     this.messages.push(payload);
@@ -27,6 +29,10 @@ class FakeTelegram implements TelegramSender {
 
   async answerCallbackQuery(payload: AnswerCallbackQueryPayload): Promise<void> {
     this.answers.push(payload);
+  }
+
+  async answerInlineQuery(payload: AnswerInlineQueryPayload): Promise<void> {
+    this.inlineAnswers.push(payload);
   }
 }
 

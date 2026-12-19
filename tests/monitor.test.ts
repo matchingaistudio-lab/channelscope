@@ -16,6 +16,7 @@ import {
 } from "../worker/src/repository.ts";
 import type {
   AnswerCallbackQueryPayload,
+  AnswerInlineQueryPayload,
   SendMessagePayload,
   TelegramSender,
   TelegramUpdate,
@@ -40,6 +41,7 @@ const txHash = (n: bigint): string => `0x${n.toString(16).padStart(64, "0")}`;
 class CaptureTelegram implements TelegramSender {
   messages: SendMessagePayload[] = [];
   answers: AnswerCallbackQueryPayload[] = [];
+  inlineAnswers: AnswerInlineQueryPayload[] = [];
 
   async sendMessage(payload: SendMessagePayload): Promise<void> {
     this.messages.push(payload);
@@ -47,6 +49,10 @@ class CaptureTelegram implements TelegramSender {
 
   async answerCallbackQuery(payload: AnswerCallbackQueryPayload): Promise<void> {
     this.answers.push(payload);
+  }
+
+  async answerInlineQuery(payload: AnswerInlineQueryPayload): Promise<void> {
+    this.inlineAnswers.push(payload);
   }
 }
 

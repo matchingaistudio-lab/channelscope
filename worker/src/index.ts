@@ -1,11 +1,12 @@
 import { processTelegramUpdate } from "./bot.ts";
 import type { Env } from "./env.ts";
 import { escapeHtml } from "./html.ts";
+import { INDEXNOW_KEY_FILE } from "../../shared/indexnow.ts";
 import { renderMediaKitPage } from "./kit.ts";
 import { normalizeChannelUsername } from "../../scraper/parse.ts";
 import { getLatestChannelSnapshot, isChannelPro } from "./repository.ts";
 import { runDepositMonitor, type MonitorSummary } from "./monitor.ts";
-import { isPageEventName, recordValidationEvent } from "./validation.ts";
+import { isChannelVerified, isPageEventName, recordValidationEvent } from "./validation.ts";
 import { createTelegramSender, type TelegramSender, type TelegramUpdate } from "./telegram.ts";
 
 export interface RuntimeOverrides {
@@ -79,6 +80,7 @@ function isSiteMirrorPath(pathname: string): boolean {
     pathname === "/ads/" ||
     pathname === "/monetize" ||
     pathname === "/monetize/" ||
+    pathname === `/${INDEXNOW_KEY_FILE}` ||
     pathname === "/c" ||
     pathname === "/c/" ||
     pathname.startsWith("/c/") ||
@@ -287,11 +289,20 @@ async function handleKit(
     pro = false; // Fail-Closed: if entitlement cannot be verified, keep the free watermark.
   }
 
+  let verified = false;
+  try {
+    verified = await isChannelVerified(env.DB, data.channel.username);
+  } catch (error) {
+    console.error("D1 verified lookup failed in Media Kit:", errorMessage(error));
+    verified = false; // Fail-Closed: badge only appears when a verified claim is confirmed.
+  }
+
   const response = html(
     renderMediaKitPage(data, {
       watermark: !pro,
       botUrl: env.TELEGRAM_BOT_URL?.trim() || "https://t.me/ChannelScopeeBot",
       pageUrl: `${resolveBaseUrl(request, env, overrides)}/kit/${data.channel.username}`,
+      verified,
     }),
     200,
   );
