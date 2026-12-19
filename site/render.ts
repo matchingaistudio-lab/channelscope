@@ -5,15 +5,16 @@ import {
   displayCount,
   formatRate,
   type RankedChannel,
-  type SiteData,
   type SiteChannel,
+  type SiteData,
 } from "./model.ts";
 import { SITE_HEADERS, SITE_STYLESHEET } from "./styles.ts";
 
 /**
- * Static HTML renderers for ChannelScope (Day 5).
+ * Static HTML renderers for ChannelScope (Day 5-6).
  * Every public page is Arabic RTL, self-contained HTML with an external stylesheet.
  * Channel pages below 7 PASS snapshots carry `<meta name="robots" content="noindex, nofollow">`.
+ * The `/ads/` and `/monetize/` pages support the 10-day dual validation.
  */
 
 export interface SiteRenderOptions {
@@ -28,6 +29,7 @@ interface LayoutInput extends SiteRenderOptions {
   robots: string;
   updatedAt: string;
   body: string;
+  trackEvent?: string | null;
 }
 
 export function escapeXml(value: string): string {
@@ -37,6 +39,11 @@ export function escapeXml(value: string): string {
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;")
     .replace(/'/g, "&apos;");
+}
+
+export function botDeepLink(botUrl: string, payload: string): string {
+  const separator = botUrl.includes("?") ? "&" : "?";
+  return `${botUrl}${separator}start=${encodeURIComponent(payload)}`;
 }
 
 function channelPath(channel: Pick<SiteChannel, "username">): string {
@@ -52,11 +59,32 @@ function toIsoTimestamp(iso: string, fallback: string): string {
   return Number.isFinite(ms) ? new Date(ms).toISOString() : fallback;
 }
 
+function topChannelsBySubscribers(data: SiteData, limit: number): SiteChannel[] {
+  return data.channels
+    .filter((channel) => channel.subscribers !== null)
+    .slice()
+    .sort((left, right) => {
+      const subsDelta = (right.subscribers ?? 0) - (left.subscribers ?? 0);
+      if (subsDelta !== 0) return subsDelta;
+      const engagementDelta = (right.engagementRate ?? -1) - (left.engagementRate ?? -1);
+      if (engagementDelta !== 0) return engagementDelta;
+      return left.username.localeCompare(right.username);
+    })
+    .slice(0, limit);
+}
+
+function totalSubscribers(channels: SiteChannel[]): number {
+  return channels.reduce((sum, channel) => sum + (channel.subscribers ?? 0), 0);
+}
+
 function renderLayout(input: LayoutInput): string {
   const canonical = input.canonicalUrl
     ? `\n<link rel="canonical" href="${escapeHtml(input.canonicalUrl)}" />`
     : "";
   const ogUrl = input.canonicalUrl ?? input.baseUrl;
+  const scriptTag = `<script src="/assets/track.js" defer${
+    input.trackEvent ? ` data-event="${escapeHtml(input.trackEvent)}"` : ""
+  }></script>`;
   return `<!doctype html>
 <html lang="ar" dir="rtl">
 <head>
@@ -79,6 +107,8 @@ function renderLayout(input: LayoutInput): string {
     <a class="brand" href="/">Channel<span>Scope</span></a>
     <nav class="site-nav" aria-label="التنقل">
       <a href="/">الرئيسية</a>
+      <a href="/ads/">للمعلنين</a>
+      <a href="/monetize/">لأصحاب القنوات</a>
       <a href="${escapeHtml(input.botUrl)}" rel="noopener">البوت</a>
     </nav>
   </header>
@@ -91,6 +121,7 @@ ${input.body}
     <p class="muted">ChannelScope غير تابع لتيليجرام.</p>
   </footer>
 </div>
+${scriptTag}
 </body>
 </html>`;
 }
@@ -141,8 +172,11 @@ export function renderHomePage(data: SiteData, options: SiteRenderOptions): stri
       : latest;
   }, null);
   const leaderboard = data.ranked.slice(0, HOME_LEADERBOARD_LIMIT);
+  const topChannels = topChannelsBySubscribers(data, 6);
+  const topSubs = totalSubscribers(topChannels);
+  const allSubs = totalSubscribers(data.channels);
   const description =
-    "أنشئ Media Kit لقناتك في 30 ثانية عبر بوت ChannelScope، واستعرض ترتيب أفضل قنوات الكريبتو العربية حسب النمو وتفاعل المشاهدات.";
+    "أنشئ Media Kit لقناتك في 30 ثانية عبر بوت ChannelScope، استعرض ترتيب أفضل قنوات الكريبتو العربية، أو أعلن في القنوات الموثّقة أو حوّل قناتك إلى اشتراك شهري بالـUSDT.";
 
   const body = `    <section class="hero hero-home">
       <div class="hero-copy">
@@ -150,7 +184,7 @@ export function renderHomePage(data: SiteData, options: SiteRenderOptions): stri
         <h1>أنشئ Media Kit لقناتك في 30 ثانية</h1>
         <p class="lead">أرسل معرف قناتك العامة إلى بوت ChannelScope واحصل على بطاقة أداء واضحة ورابط Media Kit جاهز للمعلنين — مجانًا وبدون خطوات معقدة.</p>
         <div class="hero-actions">
-          <a class="btn btn-gold" href="${escapeHtml(options.botUrl)}" rel="noopener">افتح البوت وابدأ الآن</a>
+          <a class="btn btn-gold" href="${escapeHtml(options.botUrl)}" rel="noopener" data-cta="home_bot">افتح البوت وابدأ الآن</a>
           <a class="btn btn-ghost" href="#leaderboard">استعرض الترتيب</a>
         </div>
         <p class="hero-note">أرسل <code>@channel</code> فقط. لا نطلب صلاحيات إدارة ولا نحتفظ بمحتوى الرسائل.</p>
@@ -160,6 +194,27 @@ export function renderHomePage(data: SiteData, options: SiteRenderOptions): stri
         <div class="step"><span class="step-num">2</span><div><strong>احصل على بطاقة الأداء</strong><span>المشتركون، متوسط المشاهدات، النشاط وتغطية البيانات.</span></div></div>
         <div class="step"><span class="step-num">3</span><div><strong>شارك رابط Media Kit</strong><span>صفحة عامة جاهزة للمعلنين، مع نسخة Pro بدون علامة مائية.</span></div></div>
       </div>
+    </section>
+
+    <section class="doors" aria-label="مسارا ChannelScope">
+      <a class="door-card door-ads" href="/ads/" data-cta="home_ads">
+        <span class="door-tag">للمعلنين</span>
+        <h2>أعلن في أفضل قنوات الكريبتو العربية</h2>
+        <p>بيانات يومية حقيقية، تحقق آلي من النشر والمشاهدات، ودفع USDT مباشر لصاحب القناة — بدون احتجاز.</p>
+        <span class="door-stats">${topSubs > 0 ? `${formatCount(topSubs)}+ مشترك في أفضل ${topChannels.length} قنوات` : "جمهور كريبتو عربي حقيقي"}</span>
+        <span class="door-link">اطلب عرضًا إعلانيًا ←</span>
+      </a>
+      <a class="door-card door-monetize" href="/monetize/" data-cta="home_monetize">
+        <span class="door-tag">لأصحاب القنوات</span>
+        <h2>حوّل قناتك إلى اشتراك شهري بالـUSDT</h2>
+        <p>صفحة اشتراك عربية + إدارة وصول آلية عبر البوت + دفع USDT BEP20 مباشر إلى محفظتك — بدون Stripe أو PayPal.</p>
+        <span class="door-stats">${allSubs > 0 ? `${formatCount(allSubs)}+ مشترك في ${formatCount(data.channels.length)} قناة مرصودة` : "أداة اشتراكات عربية أولًا"}</span>
+        <span class="door-link">سجّل قناتك في تجربة الـ10 أيام ←</span>
+      </a>
+    </section>
+
+    <section class="validation-banner" aria-label="تنبيه التجربة">
+      🧪 <span><strong>تجربة 10 أيام جارية:</strong> نجمع طلبات المعلنين واهتمام أصحاب القنوات فقط — لا يوجد دفع الآن.</span>
     </section>
 
     <section class="summary-strip" aria-label="ملخص البيانات">
@@ -189,7 +244,8 @@ ${renderLeaderboardRows(leaderboard)}
       <h2>هل تملك قناة كريبتو عربية؟</h2>
       <p>ابدأ الآن عبر البوت واحصل على صفحة Media Kit لقناتك في أقل من دقيقة. لإزالة العلامة المائية يمكنك تفعيل Pro وربط قناتك بالحساب.</p>
       <div class="hero-actions">
-        <a class="btn btn-gold" href="${escapeHtml(options.botUrl)}" rel="noopener">أنشئ Media Kit لقناتك</a>
+        <a class="btn btn-gold" href="${escapeHtml(options.botUrl)}" rel="noopener" data-cta="home_bot_footer">أنشئ Media Kit لقناتك</a>
+        <a class="btn btn-ghost" href="/monetize/" data-cta="home_monetize_footer">جرّب مسار الاشتراكات المدفوعة</a>
       </div>
     </section>`;
 
@@ -237,7 +293,10 @@ export function renderChannelPage(channel: SiteChannel, data: SiteData, options:
     ? ""
     : `\n        <p class="index-note">🔒 صفحة قيد التجميع: غير مفهرسة في محركات البحث حتى تبلغ ${INDEXABLE_MIN_SNAPSHOTS} لقطات (الحالية: ${formatCount(channel.snapshotCount)}).</p>`;
   const channelCanonicalUrl = channelUrl(options.baseUrl, channel);
-  const channelBotStartUrl = `${options.botUrl}${options.botUrl.includes("?") ? "&" : "?"}start=ch_${encodeURIComponent(channel.username)}`;
+  const channelBotStartUrl = botDeepLink(options.botUrl, `ch_${channel.username}`);
+  const adsBotStartUrl = botDeepLink(options.botUrl, `ads_${channel.username}`);
+  const monetizeBotStartUrl = botDeepLink(options.botUrl, `monetize_${channel.username}`);
+  const claimBotStartUrl = botDeepLink(options.botUrl, `claim_${channel.username}`);
   const shareUrl = `https://t.me/share/url?url=${encodeURIComponent(channelCanonicalUrl)}&text=${encodeURIComponent(`Media Kit قناة ${channel.title} على ChannelScope`)}`;
   const description = `Media Kit عام لقناة ${channel.title} (@${channel.username}) على تيليجرام: المشتركون، متوسط المشاهدات، النمو والتفاعل — ChannelScope.`;
 
@@ -251,6 +310,10 @@ export function renderChannelPage(channel: SiteChannel, data: SiteData, options:
         <h1>${title}</h1>
         <p class="channel-handle">@${username}</p>
         <p class="hero-meta">آخر تحديث للبيانات: ${escapeHtml(formatUtcTimestamp(channel.latestSnapshot.capturedAt))} · المصدر: t.me/s (عام) · اللقطات المحفوظة: ${formatCount(channel.snapshotCount)}</p>${indexNote}
+        <div class="hero-actions channel-hero-actions">
+          <a class="btn btn-gold" href="${escapeHtml(adsBotStartUrl)}" rel="noopener" data-cta="channel_ads_${username}">📣 أعلن في هذه القناة</a>
+          <a class="btn btn-ghost" href="${escapeHtml(monetizeBotStartUrl)}" rel="noopener" data-cta="channel_monetize_${username}">💰 استلم قناتك وابدأ الاشتراكات</a>
+        </div>
       </div>
       <div class="stats-grid">
         <div class="stat"><div class="label">المشتركون</div><div class="value">${subscribersHtml(channel)}</div></div>
@@ -293,11 +356,12 @@ ${renderPostRows(channel)}
 
     <section class="cta-card">
       <h2>هل تملك قناة كريبتو عربية؟</h2>
-      <p>أنشئ Media Kit لقناتك في 30 ثانية عبر بوت ChannelScope وشارك رابطًا واحدًا مع المعلنين.</p>
+      <p>أنشئ Media Kit لقناتك في 30 ثانية عبر بوت ChannelScope وشارك رابطًا واحدًا مع المعلنين، أو سجّل قناتك لتجربة الاشتراكات المدفوعة بالـUSDT.</p>
       <div class="hero-actions">
-        <a class="btn btn-gold" href="${escapeHtml(options.botUrl)}" rel="noopener">افتح البوت</a>
-        <a class="btn btn-ghost" href="${escapeHtml(channelBotStartUrl)}" rel="noopener">هذه قناتك؟ ابدأ بـ Media Kit</a>
-        <a class="btn btn-ghost" href="${escapeHtml(shareUrl)}" rel="noopener">شارك الصفحة</a>
+        <a class="btn btn-gold" href="${escapeHtml(options.botUrl)}" rel="noopener" data-cta="channel_bot_${username}">افتح البوت</a>
+        <a class="btn btn-ghost" href="${escapeHtml(channelBotStartUrl)}" rel="noopener" data-cta="channel_kit_${username}">هذه قناتك؟ ابدأ بـ Media Kit</a>
+        <a class="btn btn-ghost" href="${escapeHtml(claimBotStartUrl)}" rel="noopener" data-cta="channel_claim_${username}">🔐 وثّق ملكية القناة</a>
+        <a class="btn btn-ghost" href="${escapeHtml(shareUrl)}" rel="noopener" data-cta="channel_share_${username}">شارك الصفحة</a>
         <a class="btn btn-ghost" href="/">تصفح أفضل القنوات</a>
       </div>
       <p class="note">لإزالة العلامة المائية من صفحة Media Kit الخاصة بقناتك عبر اشتراك Pro، استخدم <code>/link @${username}</code> في البوت.</p>
@@ -311,6 +375,279 @@ ${renderPostRows(channel)}
     updatedAt: data.generatedAt,
     baseUrl: options.baseUrl,
     botUrl: options.botUrl,
+    body,
+  });
+}
+
+function renderAdsChannelCard(channel: SiteChannel, options: SiteRenderOptions): string {
+  const username = escapeHtml(channel.username);
+  const adsLink = botDeepLink(options.botUrl, `ads_${channel.username}`);
+  const growth = formatRate(channel.growthRate, true);
+  return `<article class="channel-card">
+        <div class="channel-card-head">
+          <h3>${escapeHtml(channel.title)}</h3>
+          <span class="handle" dir="ltr">@${username}</span>
+        </div>
+        <div class="channel-metrics">
+          <div><span>المشتركون</span><strong dir="ltr">${escapeHtml(displayCount(channel.subscribers))}</strong></div>
+          <div><span>متوسط المشاهدات</span><strong dir="ltr">${escapeHtml(displayCount(channel.stats.avgViews))}</strong></div>
+          <div><span>التفاعل</span><strong dir="ltr">${escapeHtml(formatRate(channel.engagementRate))}</strong></div>
+          <div><span>النمو</span><strong dir="ltr" class="${growthClass(channel.growthRate)}">${escapeHtml(growth)}</strong></div>
+        </div>
+        <div class="channel-card-actions">
+          <a class="btn btn-gold btn-sm" href="${escapeHtml(adsLink)}" rel="noopener" data-cta="ads_channel_${username}">📣 احجز إعلانًا</a>
+          <a class="btn btn-outline btn-sm" href="${escapeHtml(channelPath(channel))}">صفحة القناة</a>
+        </div>
+      </article>`;
+}
+
+export function renderAdsPage(data: SiteData, options: SiteRenderOptions): string {
+  const topChannels = topChannelsBySubscribers(data, 6);
+  const topSubs = totalSubscribers(topChannels);
+  const allSubs = totalSubscribers(data.channels);
+  const adsLink = botDeepLink(options.botUrl, "ads");
+  const description =
+    "أعلن في أفضل قنوات الكريبتو العربية على تيليجرام: بيانات يومية موثّقة، تحقق آلي من النشر والمشاهدات، ودفع USDT BEP20 مباشر لصاحب القناة. اطلب عرضك الآن — تجربة 10 أيام بدون دفع.";
+
+  const channelCards =
+    topChannels.length > 0
+      ? topChannels.map((channel) => renderAdsChannelCard(channel, options)).join("\n      ")
+      : `<p class="note">لا توجد بيانات قنوات كافية بعد؛ يمكنك طلب عرض إعلاني وسنراجع الخيارات المتاحة.</p>`;
+
+  const body = `    <nav class="breadcrumb" aria-label="مسار التنقل">
+      <a href="/">الرئيسية</a><span>/</span><span>للمعلنين</span>
+    </nav>
+
+    <section class="hero hero-page">
+      <div class="hero-copy">
+        <span class="eyebrow">برنامج الوصول المبكر · تجربة 10 أيام</span>
+        <h1>أعلن في أفضل قنوات الكريبتو العربية — أمام ${topSubs > 0 ? `${formatCount(topSubs)}+ مشترك موثّق` : "جمهور حقيقي"}</h1>
+        <p class="lead">نعرض لك مؤشرات ${formatCount(data.channels.length)} قناة كريبتو عربية مرصودة يوميًا (المشتركون، متوسط المشاهدات، التفاعل، النمو)، ونوثّق نشر منشورك وبقاءه ومشاهداته آليًا. تدفع USDT BEP20 مباشرةً لصاحب القناة — بدون احتجاز.</p>
+        <div class="hero-actions">
+          <a class="btn btn-gold" href="${escapeHtml(adsLink)}" rel="noopener" data-cta="ads_hero">📣 اطلب عرضًا إعلانيًا</a>
+          <a class="btn btn-ghost" href="#channels">تصفّح أفضل القنوات</a>
+        </div>
+        <p class="hero-note">🧪 تجربة 10 أيام: نسجّل طلبات الحجز فقط — لا يوجد دفع الآن.</p>
+      </div>
+      <div class="hero-proof" aria-label="أرقام القنوات">
+        <div class="proof-item"><strong dir="ltr">${formatCount(topSubs)}+</strong><span>مشترك في أفضل ${formatCount(topChannels.length)} قنوات</span></div>
+        <div class="proof-item"><strong dir="ltr">${formatCount(allSubs)}+</strong><span>إجمالي مشتركي القنوات المرصودة</span></div>
+        <div class="proof-item"><strong dir="ltr">${formatCount(data.channels.length)}</strong><span>قناة كريبتو عربية مرصودة</span></div>
+      </div>
+    </section>
+
+    <section class="validation-banner" aria-label="تنبيه التجربة">
+      🧪 <span><strong>مصلحة المعلن أولًا:</strong> التحقق يشمل وجود المنشور وبقاءه 24 و72 ساعة وتسجيل المشاهدات، والدفع يذهب مباشرةً لصاحب القناة. لا نضمن مبيعات أو تحويلات — نضمن الشفافية والبيانات.</span>
+    </section>
+
+    <section class="section" id="channels">
+      <h2>أفضل ${formatCount(topChannels.length > 0 ? topChannels.length : 6)} قنوات للإعلان</h2>
+      <p class="section-sub">بيانات آخر لقطة عامة PASS (محدّثة يوميًا). اختر قناة وابدأ طلب الحجز في البوت — يمكنك أيضًا طلب باقة تضم عدة قنوات.</p>
+      <div class="channel-cards">
+      ${channelCards}
+      </div>
+      <p class="note">الأرقام تقديرية من المعاينة العامة <code>t.me/s</code> وقد لا تشمل جميع المنشورات. القنوات المنسحبة تُستبعد تلقائيًا.</p>
+    </section>
+
+    <section class="section">
+      <h2>لماذا ChannelScope؟</h2>
+      <div class="feature-grid">
+        <div class="feature">
+          <h3>📊 بيانات يومية حقيقية</h3>
+          <p>نرصد المشتركين ومتوسط المشاهدات ومعدل التفاعل والنمو لكل قناة — قرارك مبني على أرقام لا على وعود.</p>
+        </div>
+        <div class="feature">
+          <h3>✅ تحقق آلي من النشر</h3>
+          <p>نفحص المنشور من <code>t.me/s</code> خلال الحملة ونعيد الفحص بعد 24 و72 ساعة لرصد الحذف أو التعديل.</p>
+        </div>
+        <div class="feature">
+          <h3>💵 USDT مباشر بدون احتجاز</h3>
+          <p>تدفع على شبكة BNB Smart Chain (BEP20) مباشرةً إلى صاحب القناة؛ نحن نتحقق وننسّق فقط.</p>
+        </div>
+        <div class="feature">
+          <h3>🇸🇦 عربي أولًا وMENA</h3>
+          <p>واجهة وبوت بالعربية لفهم جمهور الكريبتو العربي، مع تغطية للقنوات النشطة في المنطقة.</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="section">
+      <h2>كيف تحجز إعلانك؟</h2>
+      <ol class="steps-list">
+        <li><span class="step-num">1</span><div><strong>اطلب عرضًا عبر البوت</strong><span>أخبرنا بمشروعك والقناة أو الباقة والميزانية التقريبية.</span></div></li>
+        <li><span class="step-num">2</span><div><strong>نراجع الطلب ونؤكد التوفر</strong><span>نتأكد من موعد النشر والسعر مع صاحب القناة، ثم تصلك التفاصيل.</span></div></li>
+        <li><span class="step-num">3</span><div><strong>تدفع USDT BEP20 لصاحب القناة</strong><span>بدون احتجاز لدى ChannelScope؛ تُرسل رسوم الحجز منفصلة بعد الاتفاق.</span></div></li>
+        <li><span class="step-num">4</span><div><strong>نشر موثّق + تقرير مشاهدات</strong><span>نتحقق من المنشور وبقاءه 24/72 ساعة ونعرض لك النتيجة.</span></div></li>
+      </ol>
+    </section>
+
+    <section class="section">
+      <h2>باقات مرنة حسب هدفك</h2>
+      <div class="feature-grid">
+        <div class="feature">
+          <h3>منشور واحد</h3>
+          <p>اختر قناة مناسبة لميزانيتك وابدأ حملة تجريبية. الميزانية المقترحة من <strong>$100</strong>.</p>
+        </div>
+        <div class="feature">
+          <h3>باقة 3 قنوات</h3>
+          <p>وصول أوسع لجمهور الكريبتو العربي مع تكرار الرسالة عبر ثلاث قنوات موثّقة.</p>
+        </div>
+        <div class="feature">
+          <h3>باقة أفضل 6 قنوات</h3>
+          <p>أكبر تغطية: القنوات الست الأكبر التي نرصدها${topSubs > 0 ? ` (${formatCount(topSubs)}+ مشترك)` : ""} — مناسبة لإطلاق منتج أو حملة وعي.</p>
+        </div>
+      </div>
+      <p class="note">الأسعار النهائية تحددها القناة والموعد وحجم الحملة. طلبك عبر البوت يساعدنا نرجع لك بعرض واضح خلال مراجعة الطلبات.</p>
+    </section>
+
+    <section class="cta-card">
+      <h2>جاهز لإعلانك الأول في قنوات الكريبتو العربية؟</h2>
+      <p>ابدأ طلب الحجز في البوت — بضعة أسئلة سريعة ونجهّز طلبك. هذه تجربة 10 أيام لجمع الطلبات الحقيقية، ولا يوجد دفع الآن.</p>
+      <div class="hero-actions">
+        <a class="btn btn-gold" href="${escapeHtml(adsLink)}" rel="noopener" data-cta="ads_footer">📣 ابدأ طلب الحجز</a>
+        <a class="btn btn-ghost" href="${escapeHtml(options.botUrl)}" rel="noopener" data-cta="ads_bot">افتح البوت</a>
+      </div>
+      <p class="note">لا نستقبل إعلانات الإشارات المدفوعة أو الوعود بالربح أو المقامرة. جميع الطلبات تخضع لمراجعة المحتوى.</p>
+    </section>`;
+
+  return renderLayout({
+    title: "أعلن في أفضل قنوات الكريبتو العربية — ChannelScope",
+    description,
+    canonicalUrl: `${options.baseUrl}/ads/`,
+    robots: "index, follow",
+    updatedAt: data.generatedAt,
+    baseUrl: options.baseUrl,
+    botUrl: options.botUrl,
+    trackEvent: "ads_view",
+    body,
+  });
+}
+
+export function renderMonetizePage(data: SiteData, options: SiteRenderOptions): string {
+  const allSubs = totalSubscribers(data.channels);
+  const monetizeLink = botDeepLink(options.botUrl, "monetize");
+  const description =
+    "حوّل قناتك على تيليجرام إلى اشتراك شهري مدفوع بالـUSDT على BNB Smart Chain: صفحة اشتراك عربية، إدارة وصول آلية عبر البوت، ودفع مباشر إلى محفظتك بدون Stripe أو PayPal. سجّل قناتك في تجربة 10 أيام.";
+
+  const body = `    <nav class="breadcrumb" aria-label="مسار التنقل">
+      <a href="/">الرئيسية</a><span>/</span><span>لأصحاب القنوات</span>
+    </nav>
+
+    <section class="hero hero-page">
+      <div class="hero-copy">
+        <span class="eyebrow">برنامج الوصول المبكر · تجربة 10 أيام</span>
+        <h1>حوّل قناتك إلى دخل شهري بالـUSDT — بدون Stripe ولا PayPal</h1>
+        <p class="lead">أنشئ اشتراكًا مدفوعًا لقناتك: صفحة اشتراك عربية، تفعيل آلي بعد تأكيد الدفع على البلوكشين، والدفع يصل بالـUSDT (BEP20) مباشرةً إلى محفظتك — 0% عمولة على اشتراكاتك.</p>
+        <div class="hero-actions">
+          <a class="btn btn-gold" href="${escapeHtml(monetizeLink)}" rel="noopener" data-cta="monetize_hero">💰 سجّل قناتك الآن</a>
+          <a class="btn btn-ghost" href="#how">كيف تعمل؟</a>
+        </div>
+        <p class="hero-note">🧪 تجربة 10 أيام: نسجّل اهتمام أصحاب القنوات فقط — لا يوجد دفع الآن.</p>
+      </div>
+      <div class="hero-proof" aria-label="أرقام ChannelScope">
+        <div class="proof-item"><strong dir="ltr">${formatCount(allSubs)}+</strong><span>مشترك في القنوات التي نرصدها</span></div>
+        <div class="proof-item"><strong dir="ltr">${formatCount(data.channels.length)}</strong><span>قناة كريبتو عربية مرصودة يوميًا</span></div>
+        <div class="proof-item"><strong dir="ltr">USDT</strong><span>على شبكة BNB Smart Chain (BEP20)</span></div>
+      </div>
+    </section>
+
+    <section class="validation-banner" aria-label="تنبيه التجربة">
+      🧪 <span><strong>تجربة 10 أيام:</strong> هذه صفحة تسجيل اهتمام مبكر. لا نستلم أي دفعات الآن، ورأيك في السعر والخصائص يحدد شكل المنتج النهائي.</span>
+    </section>
+
+    <section class="section">
+      <h2>المشكلة التي نحلّها</h2>
+      <div class="feature-grid">
+        <div class="feature">
+          <h3>💳 الدفع معقّد في MENA</h3>
+          <p>كثير من صنّاع المحتوى العرب لا يستطيعون استخدام Stripe أو PayPal بسهولة، والرسوم والقيود تخنق الاشتراكات الصغيرة.</p>
+        </div>
+        <div class="feature">
+          <h3>⏳ إدارة المشتركين يدويًا</h3>
+          <p>إضافة الأعضاء، تذكيرهم بالتجديد، وطرد المنتهية اشتراكاتهم يستهلك وقتك ويضيّع عليك إيرادًا متكررًا.</p>
+        </div>
+        <div class="feature">
+          <h3>🌍 أدوات أجنبية</h3>
+          <p>معظم منصات الاشتراكات إنجليزية وتوجهاتها للبطاقات الغربية، ولا تناسب جمهورك العربي ولا طرق دفعه.</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="how">
+      <h2>كيف تعمل؟</h2>
+      <ol class="steps-list">
+        <li><span class="step-num">1</span><div><strong>حدّد سعر اشتراكك الشهري</strong><span>أنت تختار السعر والمحتوى الذي يصل للمشتركين.</span></div></li>
+        <li><span class="step-num">2</span><div><strong>شارك رابط صفحة الاشتراك</strong><span>صفحة عربية RTL جاهزة تشرح العرض وتطلب الدفع بالـUSDT.</span></div></li>
+        <li><span class="step-num">3</span><div><strong>المشترك يدفع USDT BEP20</strong><span>الدفعة تذهب مباشرةً إلى محفظتك على شبكة BNB Smart Chain — بدون احتجاز.</span></div></li>
+        <li><span class="step-num">4</span><div><strong>البوت يفتح الوصول آليًا</strong><span>بعد تأكيدات الشبكة يفعّل البوت العضوية، ويذكّر بالتجديد، ويطرد المنتهي تلقائيًا.</span></div></li>
+      </ol>
+    </section>
+
+    <section class="section">
+      <h2>ماذا تحصل عليه؟</h2>
+      <div class="feature-grid">
+        <div class="feature">
+          <h3>💵 دفع مباشر بدون احتجاز</h3>
+          <p>أموالك تصل إلى محفظتك أنت؛ ChannelScope لا يحتجز أموال المشتركين ولا يبيعك وعودًا.</p>
+        </div>
+        <div class="feature">
+          <h3>🔗 تكامل مع قناتك الحالية</h3>
+          <p>نستفيد من بيانات قناتك العامة على <code>t.me/s</code> لعرض بطاقة ثقة للمشتركين، ويمكنك ربط قناتك بالبوت.</p>
+        </div>
+        <div class="feature">
+          <h3>🤖 أتمتة بالكامل</h3>
+          <p>تفعيل، تذكير قبل الانتهاء، وطرد تلقائي — بدون شغل يدوي يومي.</p>
+        </div>
+        <div class="feature">
+          <h3>🇸🇦 عربي RTL</h3>
+          <p>تجربة مناسبة لجمهورك العربي، مع دعم USDT BEP20 المناسب لسوريا واليمن ومناطق MENA.</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="section">
+      <h2>التسعير المقترح</h2>
+      <div class="price-grid">
+        <div class="price-card">
+          <h3>خطة الانطلاق</h3>
+          <div class="price" dir="ltr">$19 <small>/ شهر</small></div>
+          <ul>
+            <li>0% عمولة على اشتراكاتك</li>
+            <li>صفحة اشتراك عربية + بوت إدارة وصول</li>
+            <li>دفع USDT BEP20 مباشر إلى محفظتك</li>
+            <li>تجربة 14 يومًا للمشتركين</li>
+          </ul>
+        </div>
+        <div class="muted-card">
+          <h3>سعر قيد الاختبار</h3>
+          <p>نختبر هذا العرض خلال 10 أيام مع أصحاب القنوات. سجّل قناتك وأخبرنا بالسعر الذي يراه مناسبًا في نموذج البوت — النتيجة تحدد التسعير النهائي.</p>
+          <p><strong>${allSubs > 0 ? `${formatCount(allSubs)}+ مشترك` : "جمهور عربي"}</strong> في ${formatCount(data.channels.length)} قناة كريبتو نرصدها يوميًا هي سوقك المحتمل.</p>
+          <div class="hero-actions">
+            <a class="btn btn-gold" href="${escapeHtml(monetizeLink)}" rel="noopener" data-cta="monetize_price">💰 سجّل اهتمامك الآن</a>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="cta-card">
+      <h2>جاهز تحوّل جمهورك إلى دخل شهري متكرر؟</h2>
+      <p>أرسل لنا معرف قناتك وأجب عن أسئلة سريعة في البوت. هذه تجربة 10 أيام لجمع الاهتمام الحقيقي، ولا يوجد أي دفع الآن.</p>
+      <div class="hero-actions">
+        <a class="btn btn-gold" href="${escapeHtml(monetizeLink)}" rel="noopener" data-cta="monetize_footer">💰 ابدأ تسجيل قناتك</a>
+        <a class="btn btn-ghost" href="${escapeHtml(options.botUrl)}" rel="noopener" data-cta="monetize_bot">افتح البوت</a>
+      </div>
+      <p class="note">لأصحاب القنوات العامة على تيليجرام. يمكنك توثيق ملكية القناة بنشر كود قصير مؤقتًا بعد تسجيل الاهتمام.</p>
+    </section>`;
+
+  return renderLayout({
+    title: "حوّل قناتك على تيليجرام إلى اشتراك شهري بالـUSDT — ChannelScope",
+    description,
+    canonicalUrl: `${options.baseUrl}/monetize/`,
+    robots: "index, follow",
+    updatedAt: data.generatedAt,
+    baseUrl: options.baseUrl,
+    botUrl: options.botUrl,
+    trackEvent: "monetize_view",
     body,
   });
 }
@@ -339,6 +676,8 @@ export function renderNotFoundPage(options: SiteRenderOptions, updatedAt: string
 export function renderSitemap(data: SiteData, baseUrl: string): string {
   const entries: Array<{ loc: string; lastmod: string }> = [
     { loc: `${baseUrl}/`, lastmod: toIsoTimestamp(data.generatedAt, data.generatedAt) },
+    { loc: `${baseUrl}/ads/`, lastmod: toIsoTimestamp(data.generatedAt, data.generatedAt) },
+    { loc: `${baseUrl}/monetize/`, lastmod: toIsoTimestamp(data.generatedAt, data.generatedAt) },
   ];
   for (const channel of data.channels) {
     if (!channel.indexable) continue;
@@ -360,9 +699,44 @@ export function renderRobots(baseUrl: string): string {
   return `User-agent: *\nAllow: /\n\nSitemap: ${baseUrl}/sitemap.xml\n`;
 }
 
+export const SITE_TRACK_SCRIPT = `(function () {
+  var script = document.currentScript;
+  function send(event, source) {
+    try {
+      var payload = JSON.stringify({
+        event: event,
+        page: window.location.pathname,
+        source: String(source || "").slice(0, 60)
+      });
+      if (navigator.sendBeacon) {
+        navigator.sendBeacon("/api/event", new Blob([payload], { type: "text/plain;charset=UTF-8" }));
+      } else if (window.fetch) {
+        window.fetch("/api/event", { method: "POST", body: payload, keepalive: true }).catch(function () {});
+      }
+    } catch (e) {}
+  }
+  if (script) {
+    var viewEvent = script.getAttribute("data-event");
+    if (viewEvent) {
+      var params = new URLSearchParams(window.location.search);
+      var refHost = "";
+      try { refHost = document.referrer ? new URL(document.referrer).hostname : ""; } catch (e) {}
+      send(viewEvent, params.get("utm_source") || params.get("src") || refHost || "direct");
+    }
+  }
+  document.addEventListener("click", function (ev) {
+    var target = ev.target && ev.target.closest ? ev.target.closest("a[data-cta]") : null;
+    if (!target) return;
+    send("cta_click", target.getAttribute("data-cta") || "cta");
+  });
+})();
+`;
+
 export function generateSiteFiles(data: SiteData, options: SiteRenderOptions): Map<string, string> {
   const files = new Map<string, string>();
   files.set("index.html", renderHomePage(data, options));
+  files.set("ads/index.html", renderAdsPage(data, options));
+  files.set("monetize/index.html", renderMonetizePage(data, options));
   for (const channel of data.channels) {
     files.set(`c/${channel.username}/index.html`, renderChannelPage(channel, data, options));
   }
@@ -370,6 +744,7 @@ export function generateSiteFiles(data: SiteData, options: SiteRenderOptions): M
   files.set("robots.txt", renderRobots(options.baseUrl));
   files.set("404.html", renderNotFoundPage(options, data.generatedAt));
   files.set("assets/style.css", SITE_STYLESHEET);
+  files.set("assets/track.js", SITE_TRACK_SCRIPT);
   files.set("_headers", SITE_HEADERS);
   return files;
 }

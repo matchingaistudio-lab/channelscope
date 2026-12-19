@@ -14,6 +14,14 @@ import {
   type ChannelSnapshotData,
   type TelegramUserProfile,
 } from "./repository.ts";
+import {
+  handleValidationCallback,
+  continueValidationText,
+  startAdvertiserFlow,
+  startClaimFlow,
+  startMonetizeFlow,
+} from "./validation-bot.ts";
+import { clearValidationSession, recordValidationEvent } from "./validation.ts";
 import type {
   SendMessagePayload,
   TelegramCallbackQuery,
@@ -44,9 +52,10 @@ export interface BotDeps {
 export const START_MESSAGE =
   "👋 <b>مرحبًا بك في ChannelScope!</b>\n\n" +
   "أنا بوت تحليلات قنوات الكريبتو العربية على تيليجرام.\n\n" +
-  "أرسل لي معرف قناة عامة (مثل <code>@channel</code>) وسأعرض لك:\n" +
-  "• بطاقة أداء سريعة (المشتركون، متوسط المشاهدات، النشاط)\n" +
-  "• رابط صفحة Media Kit مجانية بعلامة مائية\n\n" +
+  "اختر ما يناسبك:\n" +
+  "• 📣 <b>معلن؟</b> اطلب حجز إعلان في أفضل قنوات الكريبتو العربية.\n" +
+  "• 💰 <b>صاحب قناة؟</b> سجّل قناتك لتحويلها إلى دخل شهري بالـUSDT.\n" +
+  "• 🔎 أو أرسل لي معرف قناة عامة (مثل <code>@channel</code>) لأعرض بطاقة أدائها ورابط Media Kit.\n\n" +
   "💎 بعد الاشتراك في Pro استخدم <code>/link @channel</code> لعرض Media Kit بدون علامة مائية.\n\n" +
   `📊 تابع ترتيب أفضل قنوات الكريبتو العربية: <a href="${RANKING_CHANNEL_URL}">قناة ChannelScope Ranking</a>\n\n` +
   "🔒 أقرأ الصفحات العامة فقط (<code>t.me/s</code>) ولا أحتفظ بمحتوى الرسائل.";
@@ -218,6 +227,10 @@ function upgradeKeyboard(
 function startKeyboard(baseUrl: string): NonNullable<SendMessagePayload["reply_markup"]> {
   return {
     inline_keyboard: [
+      [
+        { text: "📣 أعلن في قنوات الكريبتو", callback_data: "v:ads" },
+        { text: "💰 اربح من قناتك", callback_data: "v:monetize" },
+      ],
       [
         { text: "🌐 موقع ChannelScope", url: `${baseUrl.replace(/\/+$/, "")}/` },
         { text: "📊 قناة الترتيب اليومي", url: RANKING_CHANNEL_URL },
@@ -392,7 +405,65 @@ async function handleMessage(message: TelegramMessage, deps: BotDeps, now: Date)
   const startMatch = text.match(/^\/start(?:@[A-Za-z0-9_]+)?(?:\s+([A-Za-z0-9_-]{1,64}))?\s*$/i);
   if (startMatch) {
     const payload = startMatch[1] ?? "";
-    if (payload.toLowerCase().startsWith("ch_")) {
+    const lowerPayload = payload.toLowerCase();
+
+    // A new /start always abandons any in-progress validation conversation.
+    try {
+      await clearValidationSession(deps.db, message.from.id);
+    } catch (error) {
+      console.error("D1 validation session cleanup failed on /start:", errorMessage(error));
+    }
+    try {
+      await recordValidationEvent(
+        deps.db,
+        {
+          eventName: "bot_start",
+          source: payload ? `start:${payload}` : "start:menu",
+          telegramUserId: message.from.id,
+        },
+        now.toISOString(),
+      );
+    } catch (error) {
+      console.error("D1 bot_start event insert failed:", errorMessage(error));
+    }
+
+    if (lowerPayload === "ads" || lowerPayload.startsWith("ads_")) {
+      const prefilled = lowerPayload.startsWith("ads_") ? payload.slice("ads_".length) : null;
+      await startAdvertiserFlow(
+        message.from,
+        message.chat.id,
+        deps,
+        now,
+        prefilled,
+        prefilled ? "start:ads_channel" : "start:ads",
+      );
+      return;
+    }
+    if (lowerPayload === "monetize" || lowerPayload.startsWith("monetize_")) {
+      const prefilled =
+        lowerPayload.startsWith("monetize_") ? payload.slice("monetize_".length).toLowerCase() : null;
+      await startMonetizeFlow(
+        message.from,
+        message.chat.id,
+        deps,
+        now,
+        prefilled,
+        prefilled ? "start:monetize_channel" : "start:monetize",
+      );
+      return;
+    }
+    if (lowerPayload.startsWith("claim_")) {
+      await startClaimFlow(
+        message.from,
+        message.chat.id,
+        deps,
+        now,
+        payload.slice("claim_".length),
+        "start:claim_channel",
+      );
+      return;
+    }
+    if (lowerPayload.startsWith("ch_")) {
       const deepLinkChannel = normalizeChannelUsername(payload.slice(3));
       if (deepLinkChannel) {
         await handleChannelRequest(deepLinkChannel, message, deps, now);
@@ -409,6 +480,17 @@ async function handleMessage(message: TelegramMessage, deps: BotDeps, now: Date)
     return;
   }
 
+  const cancelMatch = text.match(/^\/cancel(?:@[A-Za-z0-9_]+)?\s*$/i);
+  if (cancelMatch) {
+    try {
+      await clearValidationSession(deps.db, message.from.id);
+    } catch (error) {
+      console.error("D1 validation session cleanup failed on /cancel:", errorMessage(error));
+    }
+    await sendText(deps, message.chat.id, "تم إلغاء أي عملية جارية. أرسل /start للبدء من جديد.");
+    return;
+  }
+
   const linkMatch = text.match(/^\/link(?:@[A-Za-z0-9_]+)?(?:\s+(.+))?$/i);
   if (linkMatch) {
     await handleLinkCommand((linkMatch[1] ?? "").trim(), message, deps, now);
@@ -417,6 +499,16 @@ async function handleMessage(message: TelegramMessage, deps: BotDeps, now: Date)
 
   if (text.startsWith("/")) {
     await sendText(deps, message.chat.id, UNKNOWN_COMMAND_MESSAGE);
+    return;
+  }
+
+  // Active validation flows consume free-text answers before channel lookup.
+  try {
+    const consumed = await continueValidationText(text, message, deps, now);
+    if (consumed) return;
+  } catch (error) {
+    console.error("Validation text continuation failed:", errorMessage(error));
+    await sendText(deps, message.chat.id, INTERNAL_ERROR_MESSAGE);
     return;
   }
 
@@ -481,6 +573,10 @@ export async function processTelegramUpdate(update: TelegramUpdate, deps: BotDep
     const callback = update.callback_query;
     if (callback.data === UPGRADE_CALLBACK_DATA) {
       await handleUpgradeCallback(callback, deps, now);
+      return;
+    }
+    if (callback.data?.startsWith("v:")) {
+      await handleValidationCallback(callback, deps, now);
       return;
     }
     await deps.telegram

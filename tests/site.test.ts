@@ -207,9 +207,11 @@ test("channel pages are noindex below 7 PASS snapshots and index,follow at 7+", 
     assert.ok(sitemap.startsWith('<?xml version="1.0" encoding="UTF-8"?>\n'));
     assert.match(sitemap, /<urlset xmlns="http:\/\/www\.sitemaps\.org\/schemas\/sitemap\/0\.9">/);
     assert.ok(sitemap.trimEnd().endsWith("</urlset>"));
-    assert.equal((sitemap.match(/<url>/g) ?? []).length, 3, "sitemap must contain home + only indexable channels");
-    assert.equal((sitemap.match(/<\/url>/g) ?? []).length, 3);
+    assert.equal((sitemap.match(/<url>/g) ?? []).length, 5, "sitemap must contain home + ads + monetize + only indexable channels");
+    assert.equal((sitemap.match(/<\/url>/g) ?? []).length, 5);
     assert.match(sitemap, /<loc>https:\/\/site\.example\.test\/<\/loc>/);
+    assert.match(sitemap, /<loc>https:\/\/site\.example\.test\/ads\/<\/loc>/);
+    assert.match(sitemap, /<loc>https:\/\/site\.example\.test\/monetize\/<\/loc>/);
     assert.match(sitemap, /<loc>https:\/\/site\.example\.test\/c\/alpha_crypto\/<\/loc>/);
     assert.match(sitemap, /<loc>https:\/\/site\.example\.test\/c\/gamma_chan\/<\/loc>/);
     for (const excluded of ["beta_news", "delta_gate", "fresh_chan", "optout_chan", "live_preview_chan"]) {
@@ -253,6 +255,9 @@ test("home page renders the 30-second Media Kit tool, leaderboard and escapes ti
     assert.ok(home.includes("أفضل قنوات الكريبتو العربية"));
     assert.ok(home.includes(`href="${BOT_URL}"`));
     assert.ok(home.includes('href="/c/alpha_crypto/"'));
+    assert.ok(home.includes('href="/ads/"'));
+    assert.ok(home.includes('href="/monetize/"'));
+    assert.ok(home.includes("تجربة 10 أيام"));
     assert.ok(home.includes("ألفا &amp; &lt;crypto&gt;"));
     assert.equal(home.includes("<crypto>"), false, "titles must be HTML-escaped");
     assert.equal(home.includes("hidden_chan"), false, "opted-out channel must not be listed");
@@ -264,9 +269,71 @@ test("home page renders the 30-second Media Kit tool, leaderboard and escapes ti
     assert.ok(alphaHtml.includes("ألفا &amp; &lt;crypto&gt;"));
     assert.ok(alphaHtml.includes('href="/assets/style.css"'));
     assert.ok(alphaHtml.includes(`href="${BOT_URL}"`));
+    assert.ok(alphaHtml.includes(`${BOT_URL}?start=ads_alpha_crypto`), "channel page must deep-link advertisers with the channel");
+    assert.ok(alphaHtml.includes(`${BOT_URL}?start=monetize_alpha_crypto`), "channel page must deep-link the owner subscription trial");
+    assert.ok(alphaHtml.includes(`${BOT_URL}?start=claim_alpha_crypto`), "channel page must deep-link ownership verification");
     assert.equal(alphaHtml.includes('style="'), false, "pages must not use inline styles blocked by CSP");
     assert.ok(files.get("404.html")?.includes("noindex, nofollow"));
     assert.ok(files.get("_headers")?.includes("X-Content-Type-Options: nosniff"));
+  } finally {
+    raw.close();
+  }
+});
+
+test("validation landing pages /ads and /monetize render top channels, bot deep links and tracking", async () => {
+  const raw = createRawDb();
+  try {
+    const letters = ["a", "b", "c", "d", "e", "f", "g"];
+    letters.forEach((letter, index) => {
+      seedChannel(raw, {
+        username: `ads_chan_${letter}`,
+        title: letter === "a" ? "قناة <إعلان> & كريبتو" : `قناة إعلان ${letter.toUpperCase()}`,
+        snapshots: growingSnapshots(2, 20_000 - index * 1_000, 100, 1_000),
+      });
+    });
+    seedChannel(raw, { username: "tiny_ads_x", snapshots: growingSnapshots(2, 200, 0, 50) });
+    seedChannel(raw, {
+      username: "optout_ads_x",
+      optedOut: true,
+      snapshots: growingSnapshots(2, 900_000, 100, 1_000),
+    });
+
+    const data = await loadFromRaw(raw);
+    const files = siteFiles(data);
+    const ads = files.get("ads/index.html");
+    const monetize = files.get("monetize/index.html");
+    const track = files.get("assets/track.js");
+    assert.ok(ads && monetize && track);
+
+    assert.match(ads, /<html lang="ar" dir="rtl">/);
+    assert.match(ads, /<meta name="robots" content="index, follow" \/>/);
+    assert.match(ads, /<link rel="canonical" href="https:\/\/site\.example\.test\/ads\/" \/>/);
+    assert.ok(ads.includes("أعلن في أفضل قنوات الكريبتو العربية"));
+    assert.ok(ads.includes("تجربة 10 أيام"));
+    assert.ok(ads.includes(`${BOT_URL}?start=ads`), "ads page must deep-link the advertiser flow");
+    assert.ok(ads.includes("قناة &lt;إعلان&gt; &amp; كريبتو"));
+    assert.equal(ads.includes("<إعلان>"), false, "title must be HTML-escaped on ads page");
+    assert.ok(ads.includes("ads_chan_f"), "top 6 channels by subscribers must be shown");
+    assert.equal(ads.includes("ads_chan_g"), false, "7th channel must be outside top 6");
+    assert.equal(ads.includes("tiny_ads_x"), false, "low-subscriber channels are outside top 6");
+    assert.equal(ads.includes("optout_ads_x"), false, "opted-out channel must never be shown");
+    assert.equal(ads.includes("900K"), false, "opted-out channel stats must never leak");
+
+    assert.match(monetize, /<html lang="ar" dir="rtl">/);
+    assert.match(monetize, /<meta name="robots" content="index, follow" \/>/);
+    assert.match(monetize, /<link rel="canonical" href="https:\/\/site\.example\.test\/monetize\/" \/>/);
+    assert.ok(monetize.includes("حوّل قناتك إلى دخل شهري"));
+    assert.ok(monetize.includes("تجربة 10 أيام"));
+    assert.ok(monetize.includes(`${BOT_URL}?start=monetize`), "monetize page must deep-link the owner flow");
+    assert.ok(monetize.includes("$19"));
+    assert.equal(monetize.includes("optout_ads_x"), false);
+
+    assert.ok(ads.includes('src="/assets/track.js"'));
+    assert.ok(ads.includes('data-event="ads_view"'));
+    assert.ok(monetize.includes('data-event="monetize_view"'));
+    assert.ok(track.includes("/api/event"));
+    assert.ok(track.includes("sendBeacon"));
+    assert.ok(track.includes("cta_click"));
   } finally {
     raw.close();
   }
@@ -324,6 +391,8 @@ test("leaderboard post picks top 5 by growth + engagement with escaped titles an
     assert.equal(post.text.includes("& الرائدة"), false, "ampersands in titles must be escaped");
     assert.ok(post.text.includes(`href="${BOT_URL}"`));
     assert.ok(post.text.includes(`href="${SITE_BASE}/c/rank_f/"`));
+    assert.ok(post.text.includes(`href="${SITE_BASE}/ads/"`), "leaderboard must link advertisers to /ads/");
+    assert.ok(post.text.includes(`href="${SITE_BASE}/monetize/"`), "leaderboard must link owners to /monetize/");
     assert.ok(post.text.includes(`href="${BOT_URL}?start=ch_rank_f"`), "each ranked channel must deep-link owners into the bot");
     assert.ok(post.text.includes("هل هي قناتك؟"));
     assert.equal(post.replyMarkup.inline_keyboard[0][0].url, BOT_URL);

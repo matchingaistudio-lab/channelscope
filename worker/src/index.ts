@@ -5,6 +5,7 @@ import { renderMediaKitPage } from "./kit.ts";
 import { normalizeChannelUsername } from "../../scraper/parse.ts";
 import { getLatestChannelSnapshot, isChannelPro } from "./repository.ts";
 import { runDepositMonitor, type MonitorSummary } from "./monitor.ts";
+import { isPageEventName, recordValidationEvent } from "./validation.ts";
 import { createTelegramSender, type TelegramSender, type TelegramUpdate } from "./telegram.ts";
 
 export interface RuntimeOverrides {
@@ -74,12 +75,55 @@ function isSiteMirrorPath(pathname: string): boolean {
     pathname === "/index.html" ||
     pathname === "/robots.txt" ||
     pathname === "/sitemap.xml" ||
+    pathname === "/ads" ||
+    pathname === "/ads/" ||
+    pathname === "/monetize" ||
+    pathname === "/monetize/" ||
     pathname === "/c" ||
     pathname === "/c/" ||
     pathname.startsWith("/c/") ||
     pathname.startsWith("/assets/") ||
     pathname === "/favicon.ico"
   );
+}
+
+const MAX_PAGE_EVENT_BODY = 2048;
+
+async function handlePageEvent(request: Request, env: Env): Promise<Response> {
+  let raw: string;
+  try {
+    raw = await request.text();
+  } catch {
+    return json({ ok: false, error: "invalid_body" }, 400);
+  }
+  if (raw.length === 0 || raw.length > MAX_PAGE_EVENT_BODY) {
+    return json({ ok: false, error: "invalid_body" }, 400);
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return json({ ok: false, error: "invalid_json" }, 400);
+  }
+  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+    return json({ ok: false, error: "invalid_event" }, 400);
+  }
+  const record = parsed as Record<string, unknown>;
+  const eventName = typeof record.event === "string" ? record.event : "";
+  if (!isPageEventName(eventName)) {
+    return json({ ok: false, error: "invalid_event" }, 400);
+  }
+  const page = typeof record.page === "string" ? record.page : null;
+  const source = typeof record.source === "string" ? record.source : null;
+
+  try {
+    await recordValidationEvent(env.DB, { eventName, page, source });
+  } catch (error) {
+    console.error("Page event insert failed:", errorMessage(error));
+    return json({ ok: false, error: "temporary_error" }, 500);
+  }
+  return json({ ok: true }, 200);
 }
 
 async function handleSiteMirror(
@@ -122,6 +166,10 @@ async function handleSiteMirror(
   }
 
   const contentType = (headers.get("content-type") ?? "").toLowerCase();
+  if (contentType.includes("text/html")) {
+    // HTML pages change daily (and during the validation trial); never pin them for a week.
+    headers.set("cache-control", "public, max-age=0, s-maxage=60, must-revalidate");
+  }
   const isText =
     contentType.includes("text/") ||
     contentType.includes("application/xml") ||
@@ -269,6 +317,11 @@ export async function handleRequest(request: Request, env: Env, overrides?: Runt
   if (pathname === "/telegram/webhook") {
     if (request.method !== "POST") return json({ ok: false, error: "method_not_allowed" }, 405);
     return handleWebhook(request, env, overrides);
+  }
+
+  if (pathname === "/api/event") {
+    if (request.method !== "POST") return json({ ok: false, error: "method_not_allowed" }, 405);
+    return handlePageEvent(request, env);
   }
 
   const kitMatch = pathname.match(/^\/kit\/([^/]+)\/?$/);

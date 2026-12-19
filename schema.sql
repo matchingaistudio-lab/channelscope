@@ -233,3 +233,65 @@ CREATE TABLE IF NOT EXISTS monitor_state (
   value TEXT NOT NULL,
   updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
+
+-- ---------------------------------------------------------------------------
+-- Day 6: 10-day dual validation (advertisers + channel monetization)
+-- Collects real demand signals without payments, custody, or message content.
+-- ---------------------------------------------------------------------------
+
+-- One active bot conversation per Telegram user (deleted on completion/cancel).
+CREATE TABLE IF NOT EXISTS validation_sessions (
+  telegram_user_id INTEGER PRIMARY KEY CHECK (telegram_user_id > 0),
+  flow TEXT NOT NULL CHECK (flow IN ('ads', 'monetize', 'claim')),
+  step TEXT NOT NULL,
+  answers_json TEXT NOT NULL DEFAULT '{}',
+  source TEXT,
+  channel_username TEXT,
+  verification_code TEXT,
+  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
+
+CREATE TABLE IF NOT EXISTS validation_leads (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  lead_type TEXT NOT NULL CHECK (lead_type IN ('advertiser', 'owner', 'claim')),
+  telegram_user_id INTEGER NOT NULL CHECK (telegram_user_id > 0),
+  telegram_username TEXT,
+  channel_username TEXT,
+  source TEXT,
+  status TEXT NOT NULL DEFAULT 'new'
+    CHECK (status IN ('new', 'qualified', 'pending', 'verified', 'rejected')),
+  answers_json TEXT NOT NULL DEFAULT '{}',
+  summary TEXT,
+  verified_at TEXT,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_validation_leads_type_status_created
+  ON validation_leads (lead_type, status, created_at DESC);
+
+CREATE INDEX IF NOT EXISTS idx_validation_leads_user_created
+  ON validation_leads (telegram_user_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS validation_events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  event_name TEXT NOT NULL
+    CHECK (event_name IN (
+      'ads_view',
+      'monetize_view',
+      'cta_click',
+      'bot_start',
+      'flow_started',
+      'lead_completed',
+      'claim_code_issued',
+      'claim_verified'
+    )),
+  page TEXT,
+  source TEXT,
+  telegram_user_id INTEGER,
+  metadata_json TEXT,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_validation_events_name_created
+  ON validation_events (event_name, created_at DESC);

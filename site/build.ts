@@ -81,10 +81,12 @@ Reads channels, snapshots and post metrics from D1 (never message content) and
 generates Arabic RTL HTML pages for Cloudflare Pages:
 
   index.html                  Home: 30-second Media Kit tool + channel leaderboard
+  ads/index.html              Advertisers landing page (10-day validation)
+  monetize/index.html         Channel owners landing page (10-day validation)
   c/<channel>/index.html      Channel pages (noindex below 7 snapshots, index,follow at 7+)
-  sitemap.xml                 Only indexable pages (home + channels with 7+ snapshots)
+  sitemap.xml                 Only indexable pages (home + ads + monetize + channels with 7+ snapshots)
   robots.txt                  Points crawlers at sitemap.xml
-  assets/style.css, 404.html, _headers
+  assets/style.css, assets/track.js, 404.html, _headers
 
 Options:
   --out <dir>             Output directory (default: site/dist)
@@ -170,7 +172,7 @@ async function main(): Promise<number> {
 
     const indexable = data.channels.filter((channel) => channel.indexable).length;
     const noindex = data.channels.length - indexable;
-    const sitemapUrls = indexable + 1;
+    const sitemapUrls = indexable + 3; // home + /ads/ + /monetize/ + indexable channels
     console.log("ChannelScope — static site generated");
     console.log(`Output: ${options.outDir}`);
     console.log(`Site base URL: ${options.baseUrl}`);

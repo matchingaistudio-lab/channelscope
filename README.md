@@ -1,9 +1,10 @@
-# ChannelScope — اليوم 1 حتى اليوم 5
+# ChannelScope — اليوم 1 حتى اليوم 6
 
 - **اليوم 1 (مكتمل):** بوابة البيانات Fail-Closed + بوابة الدفع watch-only.
 - **اليوم 2–3 (مكتمل):** قاعدة بيانات D1 (`schema.sql`) + حفظ نتائج scraper محليًا عبر Wrangler + بوت تيليجرام (Worker) + Media Kit مجاني بعلامة مائية.
 - **اليوم 4 (مكتمل، مُختبر محليًا):** مراقب إيداعات USDT BEP20 عبر Worker Cron + دفتر أرصدة `BigInt` + تفعيل/تجديد Pro تلقائيًا + تذكير قبل يومين من الانتهاء + إزالة العلامة المائية من `/kit` للقنوات المرتبطة بـ Pro نشط.
 - **اليوم 5 (مُطلق فعليًا):** مولّد موقع ثابت عربي RTL في `site/` (رئيسية + صفحات قنوات بقاعدة `noindex` حتى 7 لقطات + `sitemap.xml`/`robots.txt`) + ناشر منشور الترتيب لأفضل 5 قنوات مع `--dry-run` + Workflow أتمتة GitHub Actions (سحب ← D1 ← توليد ← Cloudflare Pages ← منشور الترتيب). الموقع منشور على Cloudflare Pages مع **مرآة مجانية على Worker** (`https://channelscope.matchingai-studio.workers.dev/`) لأن `pages.dev` محجوب على بعض الشبكات المحلية.
+- **اليوم 6 (تجربة 10 أيام — جمع اهتمام فقط، بدون دفع):** صفحتا هبوط `/ads/` (سوق الإعلانات الموثّق للمعلنين) و`/monetize/` (اشتراكات USDT لأصحاب القنوات) + تتبّع أحداث مجهول بدون PII عبر `POST /api/event` + مسارات بوت لجمع الطلبات وتوثيق ملكية القناة بكود منشور عبر `t.me/s` + تقرير قرار آلي `scripts/validation-report.ts`.
 
 القواعد الصارمة في [`AGENTS.md`](./AGENTS.md). المتطلبات: **Node.js >= 24** و npm. (Node 24 يشغّل TypeScript مباشرةً بدون build step.)
 
@@ -26,7 +27,7 @@ npm run gate:data
 
 ## 3) قاعدة البيانات D1 + حفظ نتائج scraper
 
-`schema.sql` ينشئ الجداول: `channels`, `snapshots`, `posts`, `users`, `deposit_addresses`, `deposits`, `subscriptions`, `payment_exceptions` (اليوم 2–3) بالإضافة إلى جداول اليوم 4: `account_balances`, `ledger_entries`, `subscription_reminders`, `channel_links`, `monitor_state`.
+`schema.sql` ينشئ الجداول: `channels`, `snapshots`, `posts`, `users`, `deposit_addresses`, `deposits`, `subscriptions`, `payment_exceptions` (اليوم 2–3) بالإضافة إلى جداول اليوم 4: `account_balances`, `ledger_entries`, `subscription_reminders`, `channel_links`, `monitor_state`، وجداول اليوم 6: `validation_sessions`, `validation_leads`, `validation_events`.
 
 - `deposits` فيه `UNIQUE (chain_id, tx_hash, log_index)`، والتحقق من عقد USDT الرسمي، والمبالغ `amount_raw` نص uint256 (TEXT) وليست أرقامًا عشرية.
 - `deposit_addresses` فيه عنوان دائم واحد لكل مستخدم (`user_id` فريد) وفهرس اشتقاق فريد (`derivation_index` فريد) وقيد `chain_id = 56`.
@@ -210,7 +211,7 @@ node scripts/wrangler.ts d1 execute channelscope-db --local --command="SELECT us
 ### و) أوامر مساعدة
 
 ```powershell
-npm test                # 52 اختبارًا: البوابتان، schema.sql، البوت، Media Kit، المراقب/Pro، وموقع/ترتيب اليوم 5
+npm test                # 64 اختبارًا: البوابتان، schema.sql، البوت، Media Kit، المراقب/Pro، الموقع/الترتيب، وتقرير التحقق
 npm run typecheck       # TypeScript صارم لكل الملفات
 npm run worker:dry-run  # بناء Worker والتحقق من الحجم والـ bindings وcron بدون نشر
 npm run gate:data       # بوابة البيانات (Day 1)
@@ -220,6 +221,7 @@ npm run site:build      # توليد الموقع الثابت إلى site/dist 
 npm run site:preview    # معاينة الموقع محليًا على http://127.0.0.1:8090/
 npm run leaderboard:dry-run    # طباعة منشور الترتيب بدون إرسال (Day 5)
 npm run leaderboard:publish    # إرسال منشور الترتيب (يحتاج توكن وقناة الترتيب)
+npm run validation:report      # تقرير تجربة الـ10 أيام (Day 6)
 ```
 
 لإعادة تعيين قاعدة D1 المحلية بالكامل: أوقف `worker:dev` ثم احذف المجلد `worker/.wrangler` وأعد `npm run db:migrate:local` و`npm run data:collect`.
@@ -242,11 +244,12 @@ npm run leaderboard:publish    # إرسال منشور الترتيب (يحتا�
 
 يقرأ المولّد القنوات واللقطات وإحصاءات المنشورات فقط (لا نصوص رسائل) من D1 المحلية عبر Wrangler، أو من remote D1 مع `--remote`، أو من ملف SQLite عبر `--sqlite <path>` للاختبارات، ثم يولّد موقعًا عربيًا RTL جاهزًا لـ Cloudflare Pages في `site/dist/`:
 
-- `index.html`: الصفحة الرئيسية — أداة «أنشئ Media Kit لقناتك في 30 ثانية» + لوحة صدارة أفضل قنوات الكريبتو العربية + رابط البوت.
+- `index.html`: الصفحة الرئيسية — أداة «أنشئ Media Kit لقناتك في 30 ثانية» + لوحة صدارة أفضل قنوات الكريبتو العربية + بطاقتا المسارين `/ads/` و`/monetize/` + رابط البوت.
+- `ads/index.html` و`monetize/index.html`: صفحتا هبوط تجربة الـ10 أيام للمعلنين وأصحاب القنوات (بدون دفع).
 - `c/<channel>/index.html`: صفحة كل قناة عامة (غير منسحبة). تحمل `<meta name="robots" content="noindex, nofollow">` إذا كان عدد لقطات `PASS` أقل من 7، وتتحول تلقائيًا إلى `index, follow` عند بلوغ 7 لقطات أو أكثر.
-- `sitemap.xml`: يشمل الرئيسية + صفحات القنوات المؤهلة للفهرسة فقط (7 لقطات PASS أو أكثر).
+- `sitemap.xml`: يشمل الرئيسية و`/ads/` و`/monetize/` + صفحات القنوات المؤهلة للفهرسة فقط (7 لقطات PASS أو أكثر).
 - `robots.txt`: يوجّه الزواحف إلى `sitemap.xml` ويتحدث تلقائيًا حسب `SITE_BASE_URL`.
-- `404.html` و`assets/style.css` و`_headers` (ترويسات أمان + CSP).
+- `404.html` و`assets/style.css` و`assets/track.js` و`_headers` (ترويسات أمان + CSP).
 
 قواعد إضافية: القنوات التي عليها `opted_out_at` تُستبعد كليًا من الصفحات والترتيب وsitemap؛ كل العناوين تُهرَّب من HTML/XML؛ القيم الناقصة تظهر «—» ولا تُختلق أرقام؛ وأي فشل في القراءة أو الإعداد يخرج بكود غير صفري دون استبدال `site/dist` القديم (Fail-Closed).
 
@@ -305,7 +308,7 @@ Remove-Item Env:TELEGRAM_BOT_TOKEN, Env:TELEGRAM_LEADERBOARD_CHAT_ID, Env:TELEGR
 
 ### ج) أتمتة GitHub Actions (`.github/workflows/collect-and-publish.yml`)
 
-الـ Workflow مُفعّل ويعمل في المستودع (نجح أول تشغيل إنتاجي، والتفاصيل في القسم 8). يعمل يوميًا الساعة 06:00 UTC عبر `schedule`، ويدويًا عبر `workflow_dispatch` مع اختيار `period` (`daily` أو `weekly`). الخطوات بالترتيب:
+الـ Workflow مُفعّل ويعمل في المستودع (نجح أول تشغيل إنتاجي، والتفاصيل في القسم 9). يعمل يوميًا الساعة 06:00 UTC عبر `schedule`، ويدويًا عبر `workflow_dispatch` مع اختيار `period` (`daily` أو `weekly`). الخطوات بالترتيب:
 
 1. `npm ci` ثم `npm run typecheck` و`npm test`.
 2. تطبيق `schema.sql` على remote D1 (idempotent).
@@ -329,7 +332,48 @@ Remove-Item Env:TELEGRAM_BOT_TOKEN, Env:TELEGRAM_LEADERBOARD_CHAT_ID, Env:TELEGR
    - **Variables (اختيارية):** `SITE_BASE_URL` (مثل `https://channelscope.pages.dev` أو نطاقك المخصص)، `TELEGRAM_BOT_URL` (مثل `https://t.me/YourBotUsername`)، `CLOUDFLARE_PAGES_PROJECT` (افتراضي `channelscope`). محليًا فقط يمكن استخدام `TELEGRAM_BOT_USERNAME` في `.env` بدل الرابط الكامل.
 4. شغّل الـ Workflow يدويًا أولًا للتأكد من نجاح الخطوات. لا تضع أي Seed/Mnemonic/Private Key في GitHub Secrets أو المتغيرات؛ الـ Workflow لا يحتاج أيًا منها.
 
-## 7) بوابة الدفع (اليوم 1)
+## 7) تجربة التحقق المزدوجة (اليوم 6 — 10 أيام، بدون دفع)
+
+الهدف: جمع إشارة طلب حقيقية لأفضل نموذج ربح قبل بناء أي دفع/أتمتة، مع **صفر دخل مفترض** و**صفر التزام مالي**. خلال الأيام العشرة لا توجد مدفوعات ولا احتجاز أموال؛ كل شيء "تسجيل اهتمام".
+
+### أ) الصفحات ومسارات البوت
+
+| الصفحة | الجمهور | زر البوت (Deep link) | أسئلة البوت | الجدول |
+|---|---|---|---|---|
+| `/ads/` | المعلنون | `?start=ads` أو `?start=ads_<channel>` | اسم المشروع ← القناة/الباقة (أفضل 6 قنوات) ← الميزانية ← تأكيد | `validation_leads` (`advertiser`) |
+| `/monetize/` | أصحاب القنوات | `?start=monetize` أو `?start=monetize_<channel>` | معرف القناة ← هل يبيع اشتراكًا مدفوعًا حاليًا؟ ← السعر المتوقع ← تأكيد | `validation_leads` (`owner`) |
+| صفحة القناة `/c/<channel>/` | الطرفان | `?start=claim_<channel>` | نشر كود `CS-XXXXXX` مؤقتًا في القناة العامة ثم زر «تحققت» | `validation_leads` (`claim`) |
+
+- `POST /start` يعرض زرّي «📣 أعلن في قنوات الكريبتو» و«💰 اربح من قناتك»؛ كل بدء يكتب `bot_start` في `validation_events`.
+- `POST /api/event` (من `assets/track.js`) يسجّل فقط: `ads_view`, `monetize_view`, `cta_click` — بدون IP أو معرّف مستخدم أو محتوى رسائل، وبحد أقصى 2KB للطلب.
+- توثيق الملكية يجلب `https://t.me/s/<channel>` ويتحقق من ظهور الكود فيه؛ لا يخزّن نص المنشور (فقط الكود في `answers_json`). عند النجاح تتحول حالة الطلب إلى `verified` ويُسجّل `claim_verified`.
+- جميع روابط الصفحات و`track.js` تُولَّد ضمن `site/dist`، وتُخدَم عبر مرآة Worker مع Cache-Control قصير لـ HTML (`max-age=0, s-maxage=60`) حتى لا تعلق صفحات الأمس.
+
+### ب) تقرير القرار
+
+```powershell
+# من remote D1 (الإنتاج)
+npm run validation:report -- --remote
+
+# من D1 المحلية أو ملف SQLite (اختبارات/معاينة)
+npm run validation:report
+npm run validation:report -- --sqlite .\path\to\db.sqlite --json
+```
+
+- العتبات في `scripts/validation-report.ts`:
+  - **سوق الإعلانات الموثّق (`/ads/`)**: ≥ 50 زيارة، ≥ 15 بدء بوت من روابط المعلنين، ≥ 3 طلبات مؤهلة (ميزانية ≥ $100)، ≥ 2 توثيق ملكية ناجح.
+  - **اشتراكات USDT للقنوات (`/monetize/`)**: ≥ 50 زيارة، ≥ 10 بدء بوت من روابط أصحاب القنوات، ≥ 5 أصحاب قنوات يبيعون اشتراكًا مدفوعًا حاليًا.
+- مصفوفة القرار: `ads_winner` / `monetize_winner` / `both_validated` / `inconclusive_distribution` (إجمالي الزيارات < 100 ← مدّد إلى 30 يومًا وحسّن التوزيع) / `neither_validated` (أوقف أو أعد صياغة العرض).
+- التقرير يفلتر بنافذة آخر 10 أيام افتراضيًا (`--days n`)، ويستبعد الأحداث خارج النافذة، ولا يعدّ `claim_verified` ضمن أحداث الصفحات.
+- الـ Workflow اليومي ينشر الموقع ويضيف سطر CTA في منشور الترتيب يشير إلى `/ads/` و`/monetize/`.
+
+### ج) خطة الأيام العشرة
+
+- **اليوم 1–2 (مُنجز):** بناء الصفحتين + مسارات البوت + الجداول + التقرير + الاختبارات، وتطبيق المخطط على remote D1 ونشر Worker والموقع.
+- **اليوم 3–10 (قياس فقط):** لا تغيير في العرض أو التسعير؛ راقب `npm run validation:report -- --remote` يوميًا. أي تواصل يدوي أو نشر مدفوع ممنوع في هذه المرحلة.
+- **القرار بعد اليوم 10:** إذا لم تصل الزيارات إلى 100 فهذه مشكلة توزيع لا فكرة؛ إن تجاوزت العتبات نموذج واحد فابدأ بأول 5 صفقات/عملاء يدويًا عبر الكود قبل أي أتمتة دفع. لا تُبنى بوابات دفع جديدة في هذه المرحلة، والدفع الوحيد المسموح لاحقًا هو USDT على BSC BEP20.
+
+## 8) بوابة الدفع (اليوم 1)
 
 ```powershell
 Copy-Item .env.example .env
@@ -339,7 +383,7 @@ npm run gate:payments
 - تتحقق من `chainId 56` وعقد USDT الرسمي `0x55d398326f99059fF775485246999027B3197955` (`decimals = 18`) وتقرأ 5 أرصدة بـ `BigInt`.
 - أسرار الإنتاج (xpub الحقيقي، توكن البوت، سر الـ Webhook) تُوضع لاحقًا عبر `wrangler secret put` ولا تُكتب في `wrangler.toml` أو Git.
 
-## 8) الحالة الإنتاجية وتفعيل Pro
+## 9) الحالة الإنتاجية وتفعيل Pro
 
 **الروابط الحية:**
 
@@ -379,4 +423,4 @@ npm run gate:payments
 - مولّد الموقع يقرأ فقط ولا يكتب في D1؛ يتحقق من صيغة `username` ويهرب كل العناوين من HTML/XML، ولا يولّد صفحات للقنوات المنسحبة أو غير ذات اللقطات. ملف `site/dist` مستبعد من Git.
 - منشور الترتيب لا يُرسل شيئًا في وضع `--dry-run`، ولا يتصل بالشبكة قبل التحقق من وجود التوكن ومعرّف القناة؛ رسائل الأخطاء لا تحتوي التوكن.
 - الـ Workflow يستخدم فقط أسرار GitHub (`CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_LEADERBOARD_CHAT_ID`) ولا يخزّن أي مفاتيح في المستودع.
-- الحالة الإنتاجية وتفعيل Pro موضحان في القسم 8. لا تُستخدم أبدًا عناوين xpub التجريبي لأموال حقيقية؛ وإزالة `BEP20_XPUB` تعيد إخفاء زر Pro تلقائيًا (Fail-Closed).
+- الحالة الإنتاجية وتفعيل Pro موضحان في القسم 9. لا تُستخدم أبدًا عناوين xpub التجريبي لأموال حقيقية؛ وإزالة `BEP20_XPUB` تعيد إخفاء زر Pro تلقائيًا (Fail-Closed).

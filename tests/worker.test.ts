@@ -170,6 +170,10 @@ test("POST /start returns the Arabic welcome and records the user", async () => 
     assert.match(payload.text, /ChannelScope Ranking/);
     assert.deepEqual(payload.reply_markup?.inline_keyboard, [
       [
+        { text: "📣 أعلن في قنوات الكريبتو", callback_data: "v:ads" },
+        { text: "💰 اربح من قناتك", callback_data: "v:monetize" },
+      ],
+      [
         { text: "🌐 موقع ChannelScope", url: "https://kit.example.test/" },
         { text: "📊 قناة الترتيب اليومي", url: "https://t.me/ChannelScopeRanking" },
       ],
@@ -677,6 +681,270 @@ test("static site mirror proxies stylesheet assets so the page is styled", async
     assert.match(response.headers.get("content-type") ?? "", /text\/css/);
     assert.equal(await response.text(), "body{background:#0b1220;color:#fff}");
     assert.deepEqual(requests, ["https://site.example.test/assets/style.css"]);
+  } finally {
+    db.close();
+  }
+});
+
+test("validation ads flow: /start ads -> text questions -> qualified advertiser lead and events", async () => {
+  const db = createTestDatabase();
+  try {
+    const telegram = new FakeTelegram();
+    const fetchImpl = (async () => {
+      throw new Error("no network expected for ads flow");
+    }) as typeof fetch;
+    const deps = createDeps(db, telegram, fetchImpl);
+
+    await processTelegramUpdate(messageUpdate(920001, "/start ads", 100), deps);
+    assert.match(telegram.messages[0].text, /ما اسم مشروعك أو منتجك/);
+    assert.match(telegram.messages[0].text, /تجربة 10 أيام/);
+
+    await processTelegramUpdate(messageUpdate(920001, "منصة تداول <آمنة> & سريعة", 101), deps);
+    assert.match(telegram.messages[1].text, /اختر القناة أو الباقة/);
+    assert.ok(telegram.messages[1].reply_markup?.inline_keyboard.some((row) => row.some((button) => button.callback_data === "v:ads:ch:bundle")));
+
+    await processTelegramUpdate(callbackUpdate(920001, "v:ads:ch:alpha_crypto", 102), deps);
+    assert.match(telegram.messages[2].text, /ما الميزانية التقريبية/);
+    assert.match(telegram.messages[2].text, /@alpha_crypto/);
+
+    await processTelegramUpdate(callbackUpdate(920001, "v:ads:b:100_300", 103), deps);
+    assert.match(telegram.messages[3].text, /ملخص طلب الإعلان/);
+    assert.match(telegram.messages[3].text, /منصة تداول &lt;آمنة&gt; &amp; سريعة/);
+    assert.equal(telegram.messages[3].text.includes("<آمنة>"), false, "project text must be escaped in HTML messages");
+
+    await processTelegramUpdate(callbackUpdate(920001, "v:ads:ok", 104), deps);
+    assert.match(telegram.messages[4].text, /تم تسجيل طلبك/);
+    assert.match(telegram.messages[4].text, /تجربة 10 أيام/);
+
+    const lead = await db
+      .prepare(
+        `SELECT lead_type, status, telegram_user_id, telegram_username, channel_username, source, answers_json, summary
+         FROM validation_leads WHERE lead_type = 'advertiser'`,
+      )
+      .first<{
+        lead_type: string;
+        status: string;
+        telegram_user_id: number;
+        telegram_username: string;
+        channel_username: string;
+        source: string;
+        answers_json: string;
+        summary: string;
+      }>();
+    assert.ok(lead);
+    assert.equal(lead.lead_type, "advertiser");
+    assert.equal(lead.status, "qualified");
+    assert.equal(lead.telegram_user_id, 920001);
+    assert.equal(lead.telegram_username, "tester920001");
+    assert.equal(lead.channel_username, "alpha_crypto");
+    assert.equal(lead.source, "start:ads");
+    const answers = JSON.parse(lead.answers_json) as Record<string, unknown>;
+    assert.deepEqual(answers, {
+      project: "منصة تداول <آمنة> & سريعة",
+      package_label: "@alpha_crypto",
+      channel_username: "alpha_crypto",
+      budget_id: "100_300",
+      budget_label: "$100 – $300",
+      qualified: true,
+    });
+    assert.match(lead.summary, /معلن/);
+
+    const session = await db
+      .prepare("SELECT COUNT(*) AS count FROM validation_sessions WHERE telegram_user_id = 920001")
+      .first<{ count: number }>();
+    assert.equal(Number(session?.count), 0, "completed flow must clear its session");
+
+    const events = await db
+      .prepare("SELECT event_name, source FROM validation_events WHERE telegram_user_id = 920001 ORDER BY id")
+      .all<{ event_name: string; source: string }>();
+    assert.deepEqual(
+      events.results.map((event) => event.event_name),
+      ["bot_start", "flow_started", "lead_completed"],
+    );
+    assert.equal(events.results[0].source, "start:ads");
+
+    // A low budget is recorded but not qualified.
+    await processTelegramUpdate(messageUpdate(920002, "/start ads_alpha_crypto", 110), deps);
+    await processTelegramUpdate(messageUpdate(920002, "مشروع صغير", 111), deps);
+    assert.match(telegram.messages[6].text, /ما الميزانية التقريبية/);
+    assert.match(telegram.messages[6].text, /@alpha_crypto/);
+    await processTelegramUpdate(callbackUpdate(920002, "v:ads:b:lt100", 112), deps);
+    await processTelegramUpdate(callbackUpdate(920002, "v:ads:ok", 113), deps);
+    const lowLead = await db
+      .prepare("SELECT status, answers_json FROM validation_leads WHERE telegram_user_id = 920002")
+      .first<{ status: string; answers_json: string }>();
+    assert.equal(lowLead?.status, "new");
+    assert.equal((JSON.parse(lowLead?.answers_json ?? "{}") as Record<string, unknown>).qualified, false);
+  } finally {
+    db.close();
+  }
+});
+
+test("validation monetize + claim flow: owner lead, ownership code check via t.me/s and verified claim", async () => {
+  const db = createTestDatabase();
+  try {
+    await db
+      .prepare("INSERT INTO channels (username, title) VALUES ('owner_chan', 'قناة المالك')")
+      .run();
+    const channel = await db
+      .prepare("SELECT id FROM channels WHERE username = 'owner_chan'")
+      .first<{ id: number }>();
+    assert.ok(channel);
+    await db
+      .prepare(
+        `INSERT INTO snapshots
+          (channel_id, run_id, captured_at, source, title, subscribers, subscribers_raw, posts_count, views_covered, gate_verdict)
+         VALUES (?, 'run-owner-1', '2026-12-15T10:00:00.000Z', 't.me/s', 'قناة المالك', 5400, '5.4K', 0, 0, 'PASS')`,
+      )
+      .bind(channel.id)
+      .run();
+
+    const telegram = new FakeTelegram();
+    let currentCode = "";
+    let fetchedUrl = "";
+    const fetchImpl = (async (input: string | URL | Request) => {
+      const url = String(input);
+      fetchedUrl = url;
+      if (url === "https://t.me/s/owner_chan") {
+        return htmlResponse(
+          `<!doctype html><html><body><div class="tgme_channel_history">أنا أستلم صفحة قناتي على ChannelScope — كود التوثيق: ${currentCode}</div></body></html>`,
+        );
+      }
+      return new Response("not found", { status: 404 });
+    }) as typeof fetch;
+    const deps = createDeps(db, telegram, fetchImpl);
+
+    await processTelegramUpdate(messageUpdate(930001, "/start monetize_owner_chan", 200), deps);
+    assert.match(telegram.messages[0].text, /هل تبيع اشتراكًا مدفوعًا/);
+    assert.match(telegram.messages[0].text, /@owner_chan/);
+
+    await processTelegramUpdate(callbackUpdate(930001, "v:mon:paid:yes", 201), deps);
+    assert.match(telegram.messages[1].text, /كم تتوقع أن يكون سعر الاشتراك الشهري/);
+
+    await processTelegramUpdate(callbackUpdate(930001, "v:mon:price:10_25", 202), deps);
+    assert.match(telegram.messages[2].text, /ملخص طلبك/);
+    assert.match(telegram.messages[2].text, /اشتراك مدفوع حاليًا: نعم/);
+
+    await processTelegramUpdate(callbackUpdate(930001, "v:mon:ok", 203), deps);
+    assert.match(telegram.messages[3].text, /تم تسجيل اهتمامك/);
+    assert.match(telegram.messages[3].text, /@owner_chan/);
+
+    const ownerLead = await db
+      .prepare(
+        "SELECT lead_type, status, channel_username, answers_json, source FROM validation_leads WHERE lead_type = 'owner'",
+      )
+      .first<{ lead_type: string; status: string; channel_username: string; answers_json: string; source: string }>();
+    assert.ok(ownerLead);
+    assert.equal(ownerLead.lead_type, "owner");
+    assert.equal(ownerLead.status, "qualified");
+    assert.equal(ownerLead.channel_username, "owner_chan");
+    assert.equal(ownerLead.source, "start:monetize_channel");
+    const ownerAnswers = JSON.parse(ownerLead.answers_json) as Record<string, unknown>;
+    assert.equal(ownerAnswers.currently_paid, true);
+    assert.equal(ownerAnswers.subscribers, 5400);
+    assert.equal(ownerAnswers.price_id, "10_25");
+
+    const claimButton = telegram.messages[3].reply_markup?.inline_keyboard
+      .flat()
+      .find((button) => button.callback_data === "v:cs:owner_chan");
+    assert.ok(claimButton, "owner confirmation must offer ownership verification");
+
+    await processTelegramUpdate(callbackUpdate(930001, "v:cs:owner_chan", 204), deps);
+    const claimPrompt = telegram.messages[4].text;
+    const codeMatch = claimPrompt.match(/CS-[A-Z2-9]{6}/);
+    assert.ok(codeMatch, "claim prompt must include a verification code");
+    currentCode = codeMatch[0];
+    assert.ok(claimPrompt.includes("t.me/s/owner_chan"));
+    assert.deepEqual(telegram.answers[telegram.answers.length - 1], {
+      callback_query_id: "callback-204",
+      text: "جارٍ تجهيز كود التوثيق",
+    });
+
+    await processTelegramUpdate(callbackUpdate(930001, "v:claim:check", 205), deps);
+    assert.equal(fetchedUrl, "https://t.me/s/owner_chan");
+    assert.match(telegram.messages[5].text, /تم توثيق ملكية @owner_chan/);
+
+    const claimLead = await db
+      .prepare("SELECT status, verified_at, channel_username FROM validation_leads WHERE lead_type = 'claim'")
+      .first<{ status: string; verified_at: string | null; channel_username: string }>();
+    assert.ok(claimLead);
+    assert.equal(claimLead.status, "verified");
+    assert.ok(claimLead.verified_at);
+    assert.equal(claimLead.channel_username, "owner_chan");
+
+    const verifiedEvent = await db
+      .prepare("SELECT event_name FROM validation_events WHERE event_name = 'claim_verified'")
+      .first<{ event_name: string }>();
+    assert.equal(verifiedEvent?.event_name, "claim_verified");
+
+    // Pending sessions are cleared after verification.
+    const sessionCount = await db
+      .prepare("SELECT COUNT(*) AS count FROM validation_sessions WHERE telegram_user_id = 930001")
+      .first<{ count: number }>();
+    assert.equal(Number(sessionCount?.count), 0);
+  } finally {
+    db.close();
+  }
+});
+
+test("POST /api/event records validation page events and rejects invalid payloads", async () => {
+  const db = createTestDatabase();
+  try {
+    const env = createEnv(db);
+    const ok = await handleRequest(
+      new Request("https://worker.example.test/api/event", {
+        method: "POST",
+        headers: { "content-type": "text/plain;charset=UTF-8" },
+        body: JSON.stringify({ event: "ads_view", page: "/ads/", source: "direct" }),
+      }),
+      env,
+    );
+    assert.equal(ok.status, 200);
+    assert.deepEqual(await ok.json(), { ok: true });
+
+    const cta = await handleRequest(
+      new Request("https://worker.example.test/api/event", {
+        method: "POST",
+        body: JSON.stringify({ event: "cta_click", page: "/ads/", source: "ads_hero" }),
+      }),
+      env,
+    );
+    assert.equal(cta.status, 200);
+
+    const rows = await db
+      .prepare("SELECT event_name, page, source FROM validation_events ORDER BY id")
+      .all<{ event_name: string; page: string; source: string }>();
+    assert.deepEqual(rows.results, [
+      { event_name: "ads_view", page: "/ads/", source: "direct" },
+      { event_name: "cta_click", page: "/ads/", source: "ads_hero" },
+    ]);
+
+    const invalidEvent = await handleRequest(
+      new Request("https://worker.example.test/api/event", {
+        method: "POST",
+        body: JSON.stringify({ event: "lead_completed" }),
+      }),
+      env,
+    );
+    assert.equal(invalidEvent.status, 400, "page API must not accept bot-only event names");
+
+    const invalidJson = await handleRequest(
+      new Request("https://worker.example.test/api/event", { method: "POST", body: "{not json" }),
+      env,
+    );
+    assert.equal(invalidJson.status, 400);
+
+    const tooBig = await handleRequest(
+      new Request("https://worker.example.test/api/event", { method: "POST", body: "x".repeat(4000) }),
+      env,
+    );
+    assert.equal(tooBig.status, 400);
+
+    const getAttempt = await handleRequest(
+      new Request("https://worker.example.test/api/event", { method: "GET" }),
+      env,
+    );
+    assert.equal(getAttempt.status, 405);
   } finally {
     db.close();
   }

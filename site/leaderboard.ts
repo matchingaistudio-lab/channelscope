@@ -99,6 +99,7 @@ export function buildLeaderboardPost(data: SiteData, options: LeaderboardPostOpt
     "",
     `📊 الترتيب الكامل: <a href="${escapeHtml(`${siteBase}/`)}">ChannelScope</a>`,
     `🤖 هل تملك قناة كريبتو؟ أنشئ Media Kit لقناتك في 30 ثانية: <a href="${escapeHtml(botBase)}">افتح البوت</a>`,
+    `🧪 تجربة 10 أيام: <a href="${escapeHtml(`${siteBase}/ads/`)}">احجز إعلانًا موثّقًا</a> · <a href="${escapeHtml(`${siteBase}/monetize/`)}">حوّل قناتك إلى اشتراك USDT</a>`,
   );
 
   return {

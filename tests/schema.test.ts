@@ -113,6 +113,9 @@ test("schema.sql creates all required D1 tables", async () => {
         "subscription_reminders",
         "subscriptions",
         "users",
+        "validation_events",
+        "validation_leads",
+        "validation_sessions",
       ],
     );
   } finally {
@@ -404,6 +407,81 @@ test("subscriptions and payment_exceptions store plans and weekly review cases s
       status: "open",
       amount_raw: "10000000000000000000",
     });
+  } finally {
+    db.close();
+  }
+});
+
+test("Day 6 validation tables constrain flows, lead types/statuses and event names", async () => {
+  const db = createTestDatabase();
+  try {
+    await db
+      .prepare(
+        `INSERT INTO validation_sessions (telegram_user_id, flow, step, answers_json, source)
+         VALUES (9001, 'ads', 'awaiting_project', '{"project":"x"}', 'start:ads')`,
+      )
+      .run();
+
+    // One active session per Telegram user (upsert replaces it).
+    await db
+      .prepare(
+        `INSERT INTO validation_sessions (telegram_user_id, flow, step, answers_json, source)
+         VALUES (9001, 'monetize', 'awaiting_channel', '{}', 'start:monetize')
+         ON CONFLICT(telegram_user_id) DO UPDATE SET flow = excluded.flow, step = excluded.step`,
+      )
+      .run();
+    const session = await db
+      .prepare("SELECT flow, step FROM validation_sessions WHERE telegram_user_id = 9001")
+      .first<{ flow: string; step: string }>();
+    assert.deepEqual(session, { flow: "monetize", step: "awaiting_channel" });
+
+    await assert.rejects(
+      db
+        .prepare("INSERT INTO validation_sessions (telegram_user_id, flow, step) VALUES (9002, 'bogus', 'x')")
+        .run(),
+      /CHECK constraint failed/,
+    );
+    await assert.rejects(
+      db
+        .prepare("INSERT INTO validation_sessions (telegram_user_id, flow, step) VALUES (0, 'ads', 'x')")
+        .run(),
+      /CHECK constraint failed/,
+    );
+
+    await db
+      .prepare(
+        `INSERT INTO validation_leads (lead_type, telegram_user_id, channel_username, status, answers_json, summary)
+         VALUES ('advertiser', 9001, 'testchan', 'qualified', '{"budget":"100_300"}', 'ملخص')`,
+      )
+      .run();
+    await assert.rejects(
+      db
+        .prepare(
+          `INSERT INTO validation_leads (lead_type, telegram_user_id, status, answers_json, summary)
+           VALUES ('spam', 9001, 'new', '{}', 'x')`,
+        )
+        .run(),
+      /CHECK constraint failed/,
+    );
+    await assert.rejects(
+      db
+        .prepare(
+          `INSERT INTO validation_leads (lead_type, telegram_user_id, status, answers_json, summary)
+           VALUES ('owner', 9001, 'bogus', '{}', 'x')`,
+        )
+        .run(),
+      /CHECK constraint failed/,
+    );
+
+    await db
+      .prepare("INSERT INTO validation_events (event_name, page, source, telegram_user_id) VALUES ('ads_view', '/ads/', 'direct', NULL)")
+      .run();
+    await assert.rejects(
+      db
+        .prepare("INSERT INTO validation_events (event_name, page) VALUES ('purchase', '/ads/')")
+        .run(),
+      /CHECK constraint failed/,
+    );
   } finally {
     db.close();
   }
